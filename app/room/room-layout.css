@@ -1,7 +1,6 @@
-/* Screen-share / participant grid: keep the stage inside the viewport.
-   dTelecom's focus layout uses `grid-template-columns: 1fr 5fr` with the
-   screen-share tile as the FIRST child, so the share is squeezed and the
-   carousel tiles (flex-shrink: 0 + 16/10 aspect-ratio) blow out vertically. */
+/* =========================================================================
+   dSpaces Studio Room Layout & LiveKit Control Dock / Speaking Ring Polish
+   ========================================================================= */
 
 .room-stage .lk-room-container,
 .room-stage [data-lk-theme],
@@ -11,6 +10,7 @@
   min-height: 0;
   min-width: 0;
   overflow: hidden;
+  background: transparent !important;
 }
 
 .room-stage .lk-video-conference {
@@ -43,6 +43,7 @@
   min-width: 0;
   height: 100% !important;
   overflow: hidden;
+  padding: 0.5rem 0.75rem 0.25rem;
 }
 
 .important-listener-locked [data-lk-source="microphone"],
@@ -64,60 +65,22 @@
   min-height: 0;
 }
 
-.important-meeting-waiting {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 100%;
-  height: 100%;
-  min-height: 180px;
-  color: #94a3b8;
-  font-size: 14px;
-}
-
-.important-meeting-grid-wrap {
-  position: relative;
-  display: flex;
-  flex: 1 1 0%;
-  min-height: 0;
-  width: 100%;
-  overflow: hidden;
-}
-
-.important-meeting-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
-  align-content: start;
-  gap: 0.75rem;
-  width: 100%;
-  height: 100%;
-  min-height: 240px;
-  padding: 3rem 0.75rem 0.75rem;
-  overflow: auto;
-  box-sizing: border-box;
-}
-
-.important-meeting-grid > * {
-  min-height: 200px;
-  aspect-ratio: 16 / 10;
-}
-
 .important-meeting-dock {
   position: absolute;
-  top: 0.5rem;
-  left: 0.5rem;
+  top: 0.75rem;
+  left: 1rem;
   z-index: 45;
 }
 
 .important-meeting-sidebar {
   position: absolute;
-  top: 3rem;
-  left: 0.5rem;
+  top: 3.25rem;
+  left: 1rem;
   bottom: 5.5rem;
-  width: min(280px, calc(100% - 1rem));
+  width: min(300px, calc(100% - 2rem));
   z-index: 46;
-  color: #fff;
-  padding: 12px;
+  color: #f1f5f9;
+  padding: 14px;
   overflow: auto;
   box-sizing: border-box;
 }
@@ -127,41 +90,29 @@
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  margin-bottom: 10px;
-}
-
-.important-meeting-sidebar-title {
-  font-weight: 700;
-  margin-bottom: 8px;
-}
-
-.important-meeting-sidebar-section {
   margin-bottom: 12px;
 }
 
-.important-meeting-sidebar-row {
-  margin-bottom: 10px;
+.important-meeting-sidebar-section {
+  margin-bottom: 14px;
 }
 
 @media (max-width: 760px) {
   .important-meeting-dock {
-    top: 0.5rem;
-    left: 0.5rem;
+    top: 0.65rem;
+    left: 0.75rem;
   }
 
   .important-meeting-sidebar {
-    top: 3rem;
-    right: 0.5rem;
-    left: 0.5rem;
+    top: 3.1rem;
+    right: 0.75rem;
+    left: 0.75rem;
     width: auto;
     bottom: 6rem;
   }
-
-  .important-meeting-grid {
-    grid-template-columns: 1fr;
-    padding-top: 3rem;
-  }
 }
+
+/* ---- Floating Glass Pill Control Dock ---- */
 
 .room-stage .lk-control-bar,
 .room-stage .lk-control-bar-mobile {
@@ -169,29 +120,75 @@
   overflow: visible;
   position: relative;
   z-index: 30;
+  margin: 0.35rem auto 0.85rem;
+  padding: 0.45rem 0.65rem !important;
+  width: fit-content;
+  max-width: calc(100% - 1.25rem);
+  border-radius: 9999px;
+  background: rgba(14, 16, 25, 0.88) !important;
+  border: 1px solid rgba(255, 255, 255, 0.1) !important;
+  backdrop-filter: blur(20px);
+  box-shadow: 0 18px 50px rgba(0, 0, 0, 0.55);
+  gap: 0.4rem;
 }
+
+.room-stage .lk-control-bar .lk-button,
+.room-stage .lk-control-bar .lk-disconnect-button {
+  border-radius: 9999px !important;
+  font-weight: 600 !important;
+  font-size: 0.8125rem !important;
+  transition: background-color 150ms ease, border-color 150ms ease, transform 150ms ease !important;
+}
+
+.room-stage .lk-control-bar .lk-button {
+  background: rgba(255, 255, 255, 0.06) !important;
+  border: 1px solid rgba(255, 255, 255, 0.09) !important;
+  color: #f1f5f9 !important;
+}
+
+.room-stage .lk-control-bar .lk-button:hover {
+  background: rgba(124, 92, 255, 0.2) !important;
+  border-color: rgba(34, 211, 238, 0.4) !important;
+}
+
+.room-stage .lk-control-bar .lk-button[data-lk-enabled="false"] {
+  background: rgba(244, 63, 94, 0.16) !important;
+  border-color: rgba(244, 63, 94, 0.35) !important;
+  color: #fda4af !important;
+}
+
+.room-stage .lk-control-bar .lk-disconnect-button {
+  background: #f43f5e !important;
+  border: 1px solid rgba(255, 255, 255, 0.2) !important;
+  color: #ffffff !important;
+  padding-inline: 1rem !important;
+}
+
+.room-stage .lk-control-bar .lk-disconnect-button:hover {
+  background: #e11d48 !important;
+}
+
+/* ---- Chat Side Drawer Polish ---- */
 
 .room-stage .lk-chat {
   flex-shrink: 0;
   max-height: 100%;
   min-height: 0;
   overflow: hidden;
+  background: rgba(14, 16, 25, 0.96) !important;
+  border-left: 1px solid rgba(255, 255, 255, 0.08) !important;
+  backdrop-filter: blur(20px);
 }
 
-/* Mobile: chat is a bottom-sheet overlay so it never squashes the video grid
-   or covers the control bar / Ask AI button while closed. */
-.dspaces-ask-ai {
-  pointer-events: auto;
+.room-stage .lk-chat-header {
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08) !important;
+  font-weight: 700 !important;
 }
 
 @media (max-width: 767px) {
   .room-stage .lk-chat-form {
     position: relative;
     z-index: 70;
-  }
-
-  .room-stage:has(.lk-chat:not(.lk-chat-hidden):not([style*="display: none"])) .dspaces-ask-ai {
-    display: none;
   }
 
   .room-stage .lk-video-conference {
@@ -214,8 +211,8 @@
     max-width: 100% !important;
     height: 100% !important;
     max-height: 100%;
-    border-left: none;
-    background: #0b1220;
+    border-left: none !important;
+    background: #0e1019 !important;
   }
 
   .room-stage .lk-chat[style*="display: none"],
@@ -228,13 +225,13 @@
   display: none !important;
 }
 
-/* ---- Focus layout: screen share takes the remaining space, tiles in a rail ---- */
+/* ---- Focus layout: screen share takes main stage, tiles in side/bottom rail ---- */
 
 .room-stage .lk-focus-layout {
   display: grid !important;
-  grid-template-columns: minmax(0, 1fr) clamp(140px, 18vw, 240px) !important;
+  grid-template-columns: minmax(0, 1fr) clamp(148px, 18vw, 240px) !important;
   grid-template-rows: minmax(0, 1fr) !important;
-  gap: 0.5rem;
+  gap: 0.65rem;
   flex: 1 1 auto;
   width: 100%;
   height: 100%;
@@ -243,7 +240,7 @@
   min-width: 0;
   min-height: 0;
   overflow: hidden;
-  padding: 0.5rem;
+  padding: 0.25rem;
   box-sizing: border-box;
 }
 
@@ -265,10 +262,10 @@
   width: 100%;
   height: 100%;
   object-fit: contain;
-  background-color: #000;
+  background-color: #05060f;
 }
 
-/* ---- Participant rail (desktop = vertical, mobile = horizontal) ---- */
+/* ---- Participant rail ---- */
 
 .room-stage .lk-carousel {
   display: flex;
@@ -307,7 +304,7 @@
   aspect-ratio: 16 / 10;
   overflow: hidden;
   scroll-snap-align: start;
-  background-color: #0f172a;
+  background-color: #0e1019;
 }
 
 .room-stage .lk-carousel[data-lk-orientation="horizontal"] {
@@ -335,13 +332,29 @@
   grid-auto-rows: minmax(0, 1fr);
 }
 
-/* ---- Shared tile / video rules so intrinsic video size cannot expand the stage ---- */
+/* ---- Studio Participant Tiles + Emerald Speaking Glow Ring ---- */
 
 .room-stage .lk-participant-tile {
   position: relative;
   min-width: 0;
   min-height: 0;
   overflow: hidden;
+  border-radius: 1rem !important;
+  background-color: #0e1019 !important;
+  border: 1px solid rgba(255, 255, 255, 0.08) !important;
+  transition: border-color 180ms ease, box-shadow 180ms ease;
+}
+
+.room-stage .lk-participant-tile[data-lk-speaking="true"] {
+  border-color: #34d399 !important;
+  box-shadow: 0 0 0 1px rgba(52, 211, 153, 0.55), 0 0 28px rgba(52, 211, 153, 0.24) !important;
+}
+
+.room-stage .lk-participant-metadata {
+  background: rgba(5, 6, 15, 0.68) !important;
+  backdrop-filter: blur(10px);
+  border-radius: 0.65rem !important;
+  padding: 0.25rem 0.55rem !important;
 }
 
 .room-stage .lk-carousel .lk-participant-tile video,
@@ -358,19 +371,20 @@
 .room-stage .lk-participant-tile[data-lk-source="screen_share"] video,
 .room-stage .lk-participant-tile[data-lk-source="screen_share"] .lk-participant-media-video {
   object-fit: contain;
-  background-color: #000;
+  background-color: #05060f;
 }
 
 .room-stage .lk-carousel .lk-participant-placeholder .custom-avatar {
   width: 48px !important;
   height: 48px !important;
-  font-size: 32px !important;
+  font-size: 24px !important;
 }
 
 /* ---- Equal-size grid when nobody is screen sharing / pinned ---- */
 
 .room-stage .lk-grid-layout {
   display: grid;
+  gap: 0.65rem;
   width: 100%;
   height: 100%;
   max-width: 100%;
@@ -390,8 +404,6 @@
   min-width: 0;
   max-height: 100%;
 }
-
-/* ---- Mobile / small screens: share on top, tile strip below ---- */
 
 @media (max-width: 600px) {
   .room-stage .lk-focus-layout {

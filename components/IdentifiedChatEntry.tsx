@@ -79,7 +79,7 @@ export function IdentifiedChatEntry({ entry, messageFormatter }: IdentifiedChatE
         <div className={`flex flex-col ${isLocal ? "items-end" : "items-start"}`}>
           <strong className="text-xs font-bold text-white leading-tight">{displayName}</strong>
           {time && (
-            <span className="text-[10px] text-gray-500">
+            <span className="text-xs text-slate-400">
               {time.toLocaleTimeString(undefined, { timeStyle: "short" })}
             </span>
           )}

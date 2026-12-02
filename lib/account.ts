@@ -261,5 +261,5 @@ export async function readJsonSafe(res: Response) {
 export function initialsAvatarHtml(name: string, size = 120) {
   const letter = initialFromAccount(name);
   const font = Math.round(size * 0.42);
-  return `<div class="custom-avatar" style="width:${size}px;height:${size}px;border-radius:50%;background:linear-gradient(135deg,#4f46e5,#06b6d4);display:flex;align-items:center;justify-content:center;font-size:${font}px;font-weight:800;color:#fff;border:3px solid #00e5ff;box-shadow:0 0 25px rgba(0,229,255,0.4);">${letter}</div>`;
+  return `<div class="custom-avatar" style="width:${size}px;height:${size}px;border-radius:50%;background:linear-gradient(135deg,#7c5cff,#22d3ee);display:flex;align-items:center;justify-content:center;font-size:${font}px;font-weight:700;color:#fff;border:2px solid rgba(255,255,255,0.22);box-shadow:0 12px 32px rgba(124,92,255,0.32);">${letter}</div>`;
 }

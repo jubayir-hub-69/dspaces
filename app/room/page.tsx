@@ -1,24 +1,37 @@
 "use client";
 
+import Link from "next/link";
 import { Suspense, useEffect, useState, useRef, useCallback, useMemo, memo, type CSSProperties } from "react";
 import { useSearchParams, useRouter } from "next/navigation";
-import { 
-  LiveKitRoom, 
+import {
+  LiveKitRoom,
   RoomAudioRenderer,
   useRoomContext,
   useLocalParticipantPermissions,
 } from "@dtelecom/components-react";
 import "@dtelecom/components-styles";
 import "./room-layout.css";
-import { AboutDspacesButton, AboutDspacesModal } from "../../components/AboutDspacesModal";
+import { AboutDspacesModal } from "../../components/AboutDspacesModal";
 import { BilingualSummary } from "../../components/BilingualSummary";
 import { ImportantMeetingControls } from "../../components/ImportantMeetingControls";
 import { ImportantMeetingStage } from "../../components/ImportantMeetingStage";
 import { HostModeration } from "../../components/HostModeration";
 import { ParticipantAvatarSync, TranscriptListener } from "../../components/RoomAgents";
+import { PreJoinLobby, type LobbyJoinChoices } from "../../components/PreJoinLobby";
+import {
+  REACTION_EMOJIS,
+  RoomLiveBridge,
+  type LivePersonSummary,
+} from "../../components/RoomLiveEnhancements";
+import { useToast } from "../../components/ToastProvider";
 import { upsertMeetingHistory } from "../../lib/meeting-history";
-import { isImageAvatar } from "../../lib/account";
-import { appendGroupedTranscript, formatGroupedTranscript, isHostRole, type TranscriptSegment } from "../../lib/types";
+import { getDb, isImageAvatar, saveDb } from "../../lib/account";
+import {
+  appendGroupedTranscript,
+  formatGroupedTranscript,
+  isHostRole,
+  type TranscriptSegment,
+} from "../../lib/types";
 
 interface ChatMessage {
   sender: "user" | "ai";
@@ -33,117 +46,38 @@ const LIVEKIT_ROOM_STYLE: CSSProperties = {
   overflow: "hidden",
 };
 
-const NetworkBackground = memo(function NetworkBackground() {
-  const canvasRef = useRef<HTMLCanvasElement>(null);
+const AI_QUICK_PROMPTS = [
+  "What were the key decisions?",
+  "List action items & owners",
+  "বাংলায় মূল পয়েন্টগুলো লেখো",
+];
 
-  useEffect(() => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
+function formatClock(totalSecs: number): string {
+  const hrs = Math.floor(totalSecs / 3600);
+  const mins = Math.floor((totalSecs % 3600) / 60);
+  const secs = totalSecs % 60;
+  const mm = String(mins).padStart(2, "0");
+  const ss = String(secs).padStart(2, "0");
+  return hrs > 0 ? `${hrs}:${mm}:${ss}` : `${mm}:${ss}`;
+}
 
-    let animationFrameId = 0;
-    let stopped = false;
-    const particles: any[] = [];
-    const numParticles = window.innerWidth < 768 ? 40 : 80;
-
-    const resize = () => {
-      canvas.width = window.innerWidth;
-      canvas.height = window.innerHeight;
-    };
-    window.addEventListener('resize', resize);
-    resize();
-
-    class Particle {
-      x: number; y: number; vx: number; vy: number; color: string;
-      constructor() {
-        this.x = Math.random() * canvas!.width;
-        this.y = Math.random() * canvas!.height;
-        this.vx = (Math.random() - 0.5) * 0.8;
-        this.vy = (Math.random() - 0.5) * 0.8;
-        this.color = Math.random() > 0.5 ? '#00e5ff' : '#00ff88'; 
-      }
-      update() {
-        this.x += this.vx;
-        this.y += this.vy;
-        if (this.x < 0 || this.x > canvas!.width) this.vx *= -1;
-        if (this.y < 0 || this.y > canvas!.height) this.vy *= -1;
-      }
-      draw() {
-        if (!ctx) return;
-        ctx.beginPath();
-        ctx.arc(this.x, this.y, 2, 0, Math.PI * 2);
-        ctx.fillStyle = this.color;
-        ctx.shadowBlur = 10;
-        ctx.shadowColor = this.color;
-        ctx.fill();
-        ctx.shadowBlur = 0; 
-      }
-    }
-
-    for (let i = 0; i < numParticles; i++) {
-      particles.push(new Particle());
-    }
-
-    const animate = () => {
-      if (stopped) return;
-      ctx.clearRect(0, 0, canvas.width, canvas.height);
-      for (let i = 0; i < numParticles; i++) {
-        particles[i].update();
-        particles[i].draw();
-        for (let j = i + 1; j < numParticles; j++) {
-          const dx = particles[i].x - particles[j].x;
-          const dy = particles[i].y - particles[j].y;
-          const distance = Math.sqrt(dx * dx + dy * dy);
-          
-          if (distance < 130) {
-            ctx.beginPath();
-            ctx.strokeStyle = `rgba(0, 229, 255, ${1 - distance / 130})`;
-            ctx.lineWidth = 0.5;
-            ctx.moveTo(particles[i].x, particles[i].y);
-            ctx.lineTo(particles[j].x, particles[j].y);
-            ctx.stroke();
-          }
-        }
-      }
-      animationFrameId = requestAnimationFrame(animate);
-    };
-
-    const onVisibility = () => {
-      if (document.hidden) {
-        cancelAnimationFrame(animationFrameId);
-        return;
-      }
-      cancelAnimationFrame(animationFrameId);
-      animationFrameId = requestAnimationFrame(animate);
-    };
-    
-    animate();
-    document.addEventListener('visibilitychange', onVisibility);
-    return () => {
-      stopped = true;
-      window.removeEventListener('resize', resize);
-      document.removeEventListener('visibilitychange', onVisibility);
-      cancelAnimationFrame(animationFrameId);
-    };
-  }, []);
-
-  return <canvas ref={canvasRef} className="absolute inset-0 z-0 opacity-50 pointer-events-none" />;
-});
-
-const MeetingTracker = memo(function MeetingTracker({ setMaxParticipants }: { setMaxParticipants: (n: any) => void }) {
+const MeetingTracker = memo(function MeetingTracker({
+  setMaxParticipants,
+}: {
+  setMaxParticipants: (n: any) => void;
+}) {
   const room = useRoomContext();
   useEffect(() => {
     if (!room) return;
     const updateCount = () => {
       setMaxParticipants((prev: number) => Math.max(prev, room.participants.size + 1));
     };
-    room.on('participantConnected', updateCount);
-    room.on('participantDisconnected', updateCount);
-    updateCount(); 
+    room.on("participantConnected", updateCount);
+    room.on("participantDisconnected", updateCount);
+    updateCount();
     return () => {
-      room.off('participantConnected', updateCount);
-      room.off('participantDisconnected', updateCount);
+      room.off("participantConnected", updateCount);
+      room.off("participantDisconnected", updateCount);
     };
   }, [room, setMaxParticipants]);
   return null;
@@ -157,7 +91,11 @@ const isScreenShareSupported = () => {
   return !!mediaDevices && typeof mediaDevices.getDisplayMedia === "function";
 };
 
-const ScreenShareGuard = memo(function ScreenShareGuard({ showDynamicToast }: { showDynamicToast: (msg: string) => void }) {
+const ScreenShareGuard = memo(function ScreenShareGuard({
+  showDynamicToast,
+}: {
+  showDynamicToast: (msg: string) => void;
+}) {
   const toastRef = useRef(showDynamicToast);
   toastRef.current = showDynamicToast;
   const permissions = useLocalParticipantPermissions();
@@ -188,7 +126,11 @@ const ScreenShareGuard = memo(function ScreenShareGuard({ showDynamicToast }: { 
 
     const mediaDevices = typeof navigator !== "undefined" ? navigator.mediaDevices : undefined;
     const originalGetDisplayMedia = mediaDevices?.getDisplayMedia;
-    if (mediaDevices && originalGetDisplayMedia && !(mediaDevices as MediaDevices & { __dspacesShareWrapped?: boolean }).__dspacesShareWrapped) {
+    if (
+      mediaDevices &&
+      originalGetDisplayMedia &&
+      !(mediaDevices as MediaDevices & { __dspacesShareWrapped?: boolean }).__dspacesShareWrapped
+    ) {
       const wrappedGetDisplayMedia = ((constraints?: DisplayMediaStreamOptions) => {
         return originalGetDisplayMedia.call(mediaDevices, constraints).catch((err: unknown) => {
           const name = (err as { name?: string })?.name || "";
@@ -230,7 +172,8 @@ const ScreenShareGuard = memo(function ScreenShareGuard({ showDynamicToast }: { 
         notifyUnsupported();
       });
 
-      const insertBefore = bar.querySelector(".lk-chat-toggle") || bar.querySelector(".lk-disconnect-button");
+      const insertBefore =
+        bar.querySelector(".lk-chat-toggle") || bar.querySelector(".lk-disconnect-button");
       if (insertBefore) bar.insertBefore(btn, insertBefore);
       else bar.appendChild(btn);
     };
@@ -259,7 +202,8 @@ const ScreenShareGuard = memo(function ScreenShareGuard({ showDynamicToast }: { 
       document.querySelector("[data-dspaces-screenshare-fallback]")?.remove();
       if (mediaDevices && originalGetDisplayMedia) {
         mediaDevices.getDisplayMedia = originalGetDisplayMedia;
-        delete (mediaDevices as MediaDevices & { __dspacesShareWrapped?: boolean }).__dspacesShareWrapped;
+        delete (mediaDevices as MediaDevices & { __dspacesShareWrapped?: boolean })
+          .__dspacesShareWrapped;
       }
     };
   }, [canPublish]);
@@ -267,7 +211,11 @@ const ScreenShareGuard = memo(function ScreenShareGuard({ showDynamicToast }: { 
   return null;
 });
 
-const KickedListener = memo(function KickedListener({ showDynamicToast }: { showDynamicToast: (msg: string) => void }) {
+const KickedListener = memo(function KickedListener({
+  showDynamicToast,
+}: {
+  showDynamicToast: (msg: string) => void;
+}) {
   const room = useRoomContext();
   const toastRef = useRef(showDynamicToast);
   toastRef.current = showDynamicToast;
@@ -292,6 +240,10 @@ const KickedListener = memo(function KickedListener({ showDynamicToast }: { show
 type RoomCallStageProps = {
   token: string;
   serverUrl: string;
+  micEnabled: boolean;
+  camEnabled: boolean;
+  audioDeviceId?: string;
+  videoDeviceId?: string;
   onConnected: () => void;
   onDisconnected: () => void;
   showDynamicToast: (msg: string) => void;
@@ -302,11 +254,21 @@ type RoomCallStageProps = {
   roomId?: string;
   avatars?: Record<string, string>;
   onTranscript?: (segment: TranscriptSegment, fullText: string) => void;
+  onPeopleChange: (people: LivePersonSummary[]) => void;
+  onSendReactionRef: React.MutableRefObject<((emoji: string) => void) | null>;
+  onModerationRef: React.MutableRefObject<{
+    mute: (identity: string) => Promise<void>;
+    kick: (identity: string) => Promise<void>;
+  } | null>;
 };
 
 const RoomCallStage = memo(function RoomCallStage({
   token,
   serverUrl,
+  micEnabled,
+  camEnabled,
+  audioDeviceId,
+  videoDeviceId,
   onConnected,
   onDisconnected,
   showDynamicToast,
@@ -317,13 +279,31 @@ const RoomCallStage = memo(function RoomCallStage({
   roomId = "",
   avatars = {},
   onTranscript,
+  onPeopleChange,
+  onSendReactionRef,
+  onModerationRef,
 }: RoomCallStageProps) {
   const publishOnJoin = !isImportant || isHost;
+  const audioOption = publishOnJoin
+    ? micEnabled
+      ? audioDeviceId
+        ? { deviceId: audioDeviceId }
+        : true
+      : false
+    : false;
+  const videoOption = publishOnJoin
+    ? camEnabled
+      ? videoDeviceId
+        ? { deviceId: videoDeviceId }
+        : true
+      : false
+    : false;
+
   return (
     <div className="flex-1 w-full h-full min-h-0 relative z-10 bg-transparent overflow-hidden flex flex-col">
       <LiveKitRoom
-        video={false}
-        audio={publishOnJoin}
+        video={videoOption}
+        audio={audioOption}
         token={token}
         serverUrl={serverUrl}
         connectOptions={isImportant ? { autoSubscribe: true } : undefined}
@@ -334,6 +314,17 @@ const RoomCallStage = memo(function RoomCallStage({
         onDisconnected={onDisconnected}
       >
         <MeetingTracker setMaxParticipants={setMaxParticipants} />
+        <RoomLiveBridge
+          roomId={roomId}
+          serverUrl={serverUrl}
+          token={token}
+          isAdmin={isAdmin}
+          isImportant={isImportant}
+          onPeopleChange={onPeopleChange}
+          onSendReactionRef={onSendReactionRef}
+          onModerationRef={onModerationRef}
+          showDynamicToast={showDynamicToast}
+        />
         {isImportant ? (
           <ImportantMeetingStage
             isHost={isHost}
@@ -370,10 +361,28 @@ const RoomCallStage = memo(function RoomCallStage({
   );
 });
 
+function parseTranscriptBlocks(raw: string): Array<{ speaker: string; text: string }> {
+  if (!raw.trim()) return [];
+  const lines = raw.split(/\n+/).filter(Boolean);
+  const blocks: Array<{ speaker: string; text: string }> = [];
+  for (const line of lines) {
+    const match = line.match(/^\[?([^:\]\n]{1,36})\]?:\s*(.+)$/);
+    if (match) {
+      blocks.push({ speaker: match[1].trim(), text: match[2].trim() });
+    } else if (blocks.length > 0) {
+      blocks[blocks.length - 1].text += `\n${line}`;
+    } else {
+      blocks.push({ speaker: "Room", text: line });
+    }
+  }
+  return blocks;
+}
+
 function RoomContent() {
   const searchParams = useSearchParams();
   const router = useRouter();
-  
+  const { toast } = useToast();
+
   const roomId = searchParams.get("id") || "dSpaces-Room";
   const rawUserName = searchParams.get("name");
   const urlImportant = searchParams.get("mode") === "important";
@@ -385,7 +394,10 @@ function RoomContent() {
     }
   }, [rawUserName, roomId, router, urlImportant]);
 
-  const userName = useMemo(() => rawUserName || "Guest", [rawUserName]);
+  const [activeUserName, setActiveUserName] = useState(rawUserName || "Guest");
+  useEffect(() => {
+    if (rawUserName) setActiveUserName(rawUserName);
+  }, [rawUserName]);
 
   const [token, setToken] = useState("");
   const [serverUrl, setServerUrl] = useState("");
@@ -397,50 +409,88 @@ function RoomContent() {
   const isImportant = urlImportant || detectedImportant;
   const isHost = isHostRole(joinRole) || isAdmin;
 
+  // Pre-join lobby state
+  const [joinedCall, setJoinedCall] = useState(false);
+  const [lobbyChoices, setLobbyChoices] = useState<LobbyJoinChoices>({
+    displayName: rawUserName || "Guest",
+    micEnabled: true,
+    camEnabled: false,
+  });
+
+  // Live call metrics & UI state
+  const [callStartAt, setCallStartAt] = useState<number>(() => Date.now());
+  const [elapsedSecs, setElapsedSecs] = useState(0);
+  const [livePeople, setLivePeople] = useState<LivePersonSummary[]>([]);
+  const [reactionsOpen, setReactionsOpen] = useState(false);
+  const [copiedLink, setCopiedLink] = useState(false);
+
+  // Unified Side Drawer: null | "ai" | "people"
+  const [sideTab, setSideTab] = useState<null | "ai" | "people">(null);
+  const [aiSubTab, setAiSubTab] = useState<"transcript" | "summary" | "ask">("transcript");
+
+  const sendReactionRef = useRef<((emoji: string) => void) | null>(null);
+  const moderationRef = useRef<{
+    mute: (identity: string) => Promise<void>;
+    kick: (identity: string) => Promise<void>;
+  } | null>(null);
+
+  // AI Recording & Summary state
   const [isRecording, setIsRecording] = useState(false);
+  const [aiElapsedSecs, setAiElapsedSecs] = useState(0);
   const [transcript, setTranscript] = useState("");
   const [summary, setSummary] = useState("");
   const [loadingAI, setLoadingAI] = useState(false);
-  
+
   const isRecordingRef = useRef(false);
   const fullTranscriptRef = useRef("");
   const agentAbortRef = useRef<AbortController | null>(null);
 
-  const [showToast, setShowToast] = useState(false);
-  const [toastMsg, setToastMsg] = useState("");
-  const [isAIPanelOpen, setIsAIPanelOpen] = useState(false);
   const [aboutOpen, setAboutOpen] = useState(false);
-
   const [aiLanguage, setAiLanguage] = useState("Auto");
   const aiLanguageRef = useRef(aiLanguage);
   aiLanguageRef.current = aiLanguage;
-  const [summaryLanguage, setSummaryLanguage] = useState<"English" | "Bengali" | "Both">("English");
+  const [summaryLanguage, setSummaryLanguage] = useState<"English" | "Bengali" | "Both">("Both");
   const restoredTranscriptRef = useRef("");
   const restoreGenRef = useRef(0);
-  const restoreTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [aiChatInput, setAiChatInput] = useState("");
   const [aiChatHistory, setAiChatHistory] = useState<ChatMessage[]>([]);
   const [loadingChat, setLoadingChat] = useState(false);
   const chatEndRef = useRef<HTMLDivElement>(null);
 
-  const [meetingStartTime] = useState(Date.now());
-  const meetingHistoryIdRef = useRef(`meeting_${roomId}_${meetingStartTime}`);
+  const [historySeedTime] = useState(Date.now());
+  const meetingHistoryIdRef = useRef(`meeting_${roomId}_${historySeedTime}`);
   const [maxParticipants, setMaxParticipants] = useState(1);
   const maxParticipantsRef = useRef(maxParticipants);
   maxParticipantsRef.current = maxParticipants;
-  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [showPostScreen, setShowPostScreen] = useState(false);
   const [finalStats, setFinalStats] = useState({ duration: "", participants: 1 });
+  const [qualityRating, setQualityRating] = useState<number | null>(null);
 
-  useEffect(() => {
-    if (!rawUserName) return; 
+  const showDynamicToast = useCallback(
+    (msg: string) => {
+      toast(msg);
+    },
+    [toast]
+  );
 
-    const fetchToken = async () => {
+  const myLocalAvatar = useMemo(() => {
+    if (typeof window === "undefined") return "";
+    try {
+      const db = getDb();
+      const me = db.find((u: any) => u.name === activeUserName);
+      return me?.avatar && isImageAvatar(me.avatar) ? me.avatar : "";
+    } catch {
+      return "";
+    }
+  }, [activeUserName]);
+
+  const requestRoomToken = useCallback(
+    async (identityName: string) => {
       try {
-        const db = JSON.parse(localStorage.getItem("dspaces_db") || "[]") as Array<{ name?: string; avatar?: string }>;
-        const me = db.find((u) => u.name === userName);
+        const db = getDb();
+        const me = db.find((u: any) => u.name === identityName);
         const avatar = me?.avatar && isImageAvatar(me.avatar) ? me.avatar : "";
-        const payload: Record<string, unknown> = { room: roomId, username: userName, avatar };
+        const payload: Record<string, unknown> = { room: roomId, username: identityName, avatar };
         if (urlImportant) payload.mode = "important";
         const res = await fetch("/api/get-token", {
           method: "POST",
@@ -448,7 +498,7 @@ function RoomContent() {
           body: JSON.stringify(payload),
         });
         const data = await res.json();
-        
+
         if (data.token && data.url) {
           setToken(data.token);
           setServerUrl(data.url);
@@ -458,12 +508,39 @@ function RoomContent() {
         } else {
           setErrorMsg(data.error || "Failed to fetch connection token.");
         }
-      } catch (err) {
+      } catch {
         setErrorMsg("Unable to connect to the server.");
       }
-    };
-    fetchToken();
-  }, [roomId, userName, rawUserName, urlImportant]);
+    },
+    [roomId, urlImportant]
+  );
+
+  useEffect(() => {
+    if (!rawUserName) return;
+    void requestRoomToken(rawUserName);
+  }, [rawUserName, requestRoomToken]);
+
+  // Live Call Clock
+  useEffect(() => {
+    if (!joinedCall || showPostScreen) return;
+    const id = setInterval(() => {
+      setElapsedSecs(Math.max(0, Math.floor((Date.now() - callStartAt) / 1000)));
+    }, 1000);
+    return () => clearInterval(id);
+  }, [callStartAt, joinedCall, showPostScreen]);
+
+  // AI Recording Clock
+  useEffect(() => {
+    if (!isRecording) {
+      setAiElapsedSecs(0);
+      return;
+    }
+    const start = Date.now();
+    const id = setInterval(() => {
+      setAiElapsedSecs(Math.floor((Date.now() - start) / 1000));
+    }, 1000);
+    return () => clearInterval(id);
+  }, [isRecording]);
 
   useEffect(() => {
     if (chatEndRef.current) {
@@ -472,10 +549,10 @@ function RoomContent() {
   }, [aiChatHistory]);
 
   useEffect(() => {
-    if (!rawUserName) return;
+    if (!rawUserName || !joinedCall) return;
 
-    const db = JSON.parse(localStorage.getItem("dspaces_db") || "[]") as Array<{ name?: string; avatar?: string }>;
-    const myAvatar = db.find((u) => u.name === userName)?.avatar || "";
+    const db = getDb();
+    const myAvatar = db.find((u: any) => u.name === activeUserName)?.avatar || "";
 
     const syncAvatars = async () => {
       try {
@@ -483,7 +560,7 @@ function RoomContent() {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
-            name: userName,
+            name: activeUserName,
             avatar: isImageAvatar(myAvatar) ? myAvatar : "",
             room: roomId,
             serverUrl,
@@ -494,34 +571,20 @@ function RoomContent() {
           setAvatarMap(data.avatars as Record<string, string>);
         }
       } catch {
-        // Avatar sync is best-effort; participant metadata is the live source.
+        // Best-effort avatar sync
       }
     };
 
     const interval = setInterval(syncAvatars, 8000);
     void syncAvatars();
     return () => clearInterval(interval);
-  }, [rawUserName, userName, roomId, serverUrl]);
+  }, [rawUserName, activeUserName, roomId, serverUrl, joinedCall]);
 
   useEffect(() => {
     return () => {
       isRecordingRef.current = false;
       agentAbortRef.current?.abort();
       agentAbortRef.current = null;
-      if (restoreTimerRef.current) clearTimeout(restoreTimerRef.current);
-    };
-  }, []);
-
-  const showDynamicToast = useCallback((msg: string) => {
-    setToastMsg(msg);
-    setShowToast(true);
-    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
-    toastTimerRef.current = setTimeout(() => setShowToast(false), 3000);
-  }, []);
-
-  useEffect(() => {
-    return () => {
-      if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
     };
   }, []);
 
@@ -529,14 +592,16 @@ function RoomContent() {
     const modeQuery = isImportant ? "&mode=important" : "";
     const inviteLink = `${window.location.origin}/room?id=${roomId}${modeQuery}`;
     navigator.clipboard.writeText(inviteLink);
+    setCopiedLink(true);
+    setTimeout(() => setCopiedLink(false), 1800);
     showDynamicToast("Invite link copied to clipboard!");
   }, [roomId, showDynamicToast, isImportant]);
 
   const handleDownloadReport = () => {
     if (!summary) return;
     const reportContent = `=======================================\n           dSpaces Meeting Report\n=======================================\n\nRoom ID: ${roomId}\nDate: ${new Date().toLocaleString()}\nLanguage: ${summaryLanguage}\n\n${summary}\n\n=======================================\n          Full Raw Transcript\n=======================================\n${restoredTranscriptRef.current || fullTranscriptRef.current || transcript}`;
-    
-    const blob = new Blob([reportContent], { type: "text/plain" });
+
+    const blob = new Blob([reportContent], { type: "text/plain;charset=utf-8" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
@@ -545,8 +610,8 @@ function RoomContent() {
     a.click();
     document.body.removeChild(a);
     URL.revokeObjectURL(url);
-    
-    showDynamicToast("Report Downloaded Successfully!");
+
+    showDynamicToast("Report downloaded!");
   };
 
   const visibleSummaryRef = useRef("");
@@ -564,7 +629,7 @@ function RoomContent() {
     restoredTranscriptRef.current = "";
     setAiChatHistory([]);
     setSummary("");
-    showDynamicToast("Data cleared successfully!");
+    showDynamicToast("Transcript & AI chat cleared.");
   };
 
   const runNativeScriptRestore = async (raw: string) => {
@@ -595,17 +660,20 @@ function RoomContent() {
     setTranscript(text);
   }, []);
 
-  const handleTranscriptSegment = useCallback((segment: TranscriptSegment, fullText: string) => {
-    const grouped = (fullText || "").trim();
-    if (grouped && grouped.length >= fullTranscriptRef.current.length) {
-      applyTranscript(grouped);
-      return;
-    }
-    applyTranscript(appendGroupedTranscript(fullTranscriptRef.current, segment.speaker, segment.text));
-  }, [applyTranscript]);
+  const handleTranscriptSegment = useCallback(
+    (segment: TranscriptSegment, fullText: string) => {
+      const grouped = (fullText || "").trim();
+      if (grouped && grouped.length >= fullTranscriptRef.current.length) {
+        applyTranscript(grouped);
+        return;
+      }
+      applyTranscript(appendGroupedTranscript(fullTranscriptRef.current, segment.speaker, segment.text));
+    },
+    [applyTranscript]
+  );
 
   useEffect(() => {
-    if (!roomId || !token) return;
+    if (!roomId || !token || !joinedCall) return;
     let cancelled = false;
     (async () => {
       try {
@@ -621,14 +689,12 @@ function RoomContent() {
           isRecordingRef.current = true;
           setIsRecording(true);
         }
-      } catch {
-        // Existing transcript is optional until the agent starts.
-      }
+      } catch {}
     })();
     return () => {
       cancelled = true;
     };
-  }, [applyTranscript, roomId, token]);
+  }, [applyTranscript, joinedCall, roomId, token]);
 
   useEffect(() => {
     if (!isRecording || !roomId) return;
@@ -642,9 +708,7 @@ function RoomContent() {
         } else if (body.transcript) {
           applyTranscript(body.transcript);
         }
-      } catch {
-        // Polling is a fallback while the agent writes to KV / data channel.
-      }
+      } catch {}
     }, 2000);
     return () => clearInterval(poll);
   }, [applyTranscript, isRecording, roomId]);
@@ -660,8 +724,8 @@ function RoomContent() {
     agentAbortRef.current = abort;
     isRecordingRef.current = true;
     setIsRecording(true);
-    console.log("[STT] Start AI Recording", { roomId, language: aiLanguageRef.current });
-    showDynamicToast("Server AI agent is joining to transcribe the room.");
+    setAiSubTab("transcript");
+    showDynamicToast("Gemini AI agent is joining to transcribe the room.");
 
     try {
       const res = await fetch("/api/transcription-agent", {
@@ -697,24 +761,17 @@ function RoomContent() {
               const payload = JSON.parse(dataLine.slice(6)) as {
                 error?: string;
                 transcript?: string;
-                state?: string;
+                segments?: TranscriptSegment[];
               };
               if (payload.error) {
-                console.error("[STT] transcription-agent error", payload.error);
                 showDynamicToast(payload.error);
               }
-              if (payload.state) {
-                console.log("[STT] transcription-agent", payload.state);
-              }
-              const sseSegments = (payload as { segments?: TranscriptSegment[] }).segments;
-              if (Array.isArray(sseSegments) && sseSegments.length > 0) {
-                applyTranscript(formatGroupedTranscript(sseSegments));
+              if (Array.isArray(payload.segments) && payload.segments.length > 0) {
+                applyTranscript(formatGroupedTranscript(payload.segments));
               } else if (payload.transcript) {
                 applyTranscript(payload.transcript);
               }
-            } catch {
-              // Ignore malformed SSE frames.
-            }
+            } catch {}
           }
         }
       } else {
@@ -740,6 +797,7 @@ function RoomContent() {
     setIsRecording(false);
     setLoadingAI(true);
     setSummary("");
+    setAiSubTab("summary");
 
     try {
       await fetch("/api/transcription-agent", {
@@ -759,23 +817,28 @@ function RoomContent() {
       }
       const raw = (fullTranscriptRef.current || transcript).trim();
       const nativeTranscript = await runNativeScriptRestore(raw);
+      const finalTranscript = nativeTranscript || raw;
+
       const res = await fetch("/api/ai-summary", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ transcript: nativeTranscript || raw, language: summaryLanguage }),
+        body: JSON.stringify({ transcript: finalTranscript, language: summaryLanguage }),
       });
-      
+
       const data = await res.json();
-      
+
       if (data.success) {
         setSummary(data.summary);
         upsertMeetingHistory(meetingHistoryIdRef.current, {
           id: roomId,
           roomName: roomId,
+          mode: isImportant ? "important" : "standard",
           role: isHost ? "HOST" : "PARTICIPANT",
           participants: maxParticipantsRef.current,
           summary: data.summary,
+          transcript: finalTranscript,
         });
+        showDynamicToast("AI summary generated & saved to Meetings!");
       } else {
         setSummary(`❌ AI Error: ${data.error}`);
       }
@@ -785,12 +848,12 @@ function RoomContent() {
     setLoadingAI(false);
   };
 
-  const handleSendAiQuestion = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const query = aiChatInput.trim();
+  const submitAiQuestion = async (queryText: string) => {
+    const query = queryText.trim();
     if (!query || !transcript) return;
 
-    setAiChatHistory(prev => [...prev, { sender: "user", text: query }]);
+    setAiSubTab("ask");
+    setAiChatHistory((prev) => [...prev, { sender: "user", text: query }]);
     setAiChatInput("");
     setLoadingChat(true);
 
@@ -798,357 +861,902 @@ function RoomContent() {
       const res = await fetch("/api/ai-chat", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ transcript: restoredTranscriptRef.current || fullTranscriptRef.current || transcript, question: query, language: aiLanguage }),
+        body: JSON.stringify({
+          transcript: restoredTranscriptRef.current || fullTranscriptRef.current || transcript,
+          question: query,
+          language: aiLanguage,
+        }),
       });
       const data = await res.json();
 
       if (data.success) {
-        setAiChatHistory(prev => [...prev, { sender: "ai", text: data.answer }]);
+        setAiChatHistory((prev) => [...prev, { sender: "ai", text: data.answer }]);
       } else {
-        setAiChatHistory(prev => [...prev, { sender: "ai", text: `❌ Error: ${data.error}` }]);
+        setAiChatHistory((prev) => [...prev, { sender: "ai", text: `❌ Error: ${data.error}` }]);
       }
     } catch (err: any) {
-      setAiChatHistory(prev => [...prev, { sender: "ai", text: `❌ Request failed: ${err.message}` }]);
+      setAiChatHistory((prev) => [...prev, { sender: "ai", text: `❌ Request failed: ${err.message}` }]);
     } finally {
       setLoadingChat(false);
     }
   };
 
-  const persistMeetingHistory = useCallback((patch: { duration?: string; summary?: string; participants?: number }) => {
-    upsertMeetingHistory(meetingHistoryIdRef.current, {
-      id: roomId,
-      roomName: roomId,
-      role: isHost ? "HOST" : "PARTICIPANT",
-      participants: patch.participants ?? maxParticipantsRef.current,
-      ...patch,
-    });
-  }, [roomId, isHost]);
+  const handleSendAiQuestion = (e: React.FormEvent) => {
+    e.preventDefault();
+    void submitAiQuestion(aiChatInput);
+  };
+
+  const persistMeetingHistory = useCallback(
+    (patch: { duration?: string; summary?: string; participants?: number; transcript?: string }) => {
+      upsertMeetingHistory(meetingHistoryIdRef.current, {
+        id: roomId,
+        roomName: roomId,
+        mode: isImportant ? "important" : "standard",
+        role: isHost ? "HOST" : "PARTICIPANT",
+        participants: patch.participants ?? maxParticipantsRef.current,
+        ...patch,
+      });
+    },
+    [roomId, isHost, isImportant]
+  );
 
   const handleRoomConnected = useCallback(() => {
     persistMeetingHistory({ duration: "In progress", participants: maxParticipantsRef.current });
   }, [persistMeetingHistory]);
 
   useEffect(() => {
+    if (!joinedCall) return;
     const onPageHide = () => {
-      const diffMs = Date.now() - meetingStartTime;
+      const diffMs = Date.now() - callStartAt;
       const diffMins = Math.floor(diffMs / 60000);
       const diffSecs = Math.floor((diffMs % 60000) / 1000);
       const durationStr = `${diffMins > 0 ? `${diffMins} min ` : ""}${diffSecs} sec`.trim();
-      persistMeetingHistory({ duration: durationStr, participants: maxParticipantsRef.current });
+      persistMeetingHistory({
+        duration: durationStr,
+        participants: maxParticipantsRef.current,
+        transcript: restoredTranscriptRef.current || fullTranscriptRef.current || undefined,
+      });
     };
     window.addEventListener("pagehide", onPageHide);
     return () => window.removeEventListener("pagehide", onPageHide);
-  }, [meetingStartTime, persistMeetingHistory]);
+  }, [callStartAt, joinedCall, persistMeetingHistory]);
 
   const handleRoomDisconnect = useCallback(() => {
     isRecordingRef.current = false;
     agentAbortRef.current?.abort();
     agentAbortRef.current = null;
 
-    const endTime = Date.now();
-    const diffMs = endTime - meetingStartTime;
+    const diffMs = Date.now() - callStartAt;
     const diffMins = Math.floor(diffMs / 60000);
     const diffSecs = Math.floor((diffMs % 60000) / 1000);
-    
+
     let durationStr = "";
     if (diffMins > 0) durationStr += `${diffMins} min `;
     durationStr += `${diffSecs} sec`;
 
-    persistMeetingHistory({ duration: durationStr.trim(), participants: maxParticipantsRef.current });
-    setFinalStats({ duration: durationStr, participants: maxParticipantsRef.current });
+    persistMeetingHistory({
+      duration: durationStr.trim(),
+      participants: maxParticipantsRef.current,
+      transcript: restoredTranscriptRef.current || fullTranscriptRef.current || undefined,
+    });
+    setFinalStats({ duration: durationStr.trim(), participants: maxParticipantsRef.current });
     setShowPostScreen(true);
-  }, [meetingStartTime, persistMeetingHistory]);
+  }, [callStartAt, persistMeetingHistory]);
 
-  if (!rawUserName) {
-    return (
-      <div className="flex flex-col items-center justify-center h-screen bg-[#04050A] text-white relative">
-         <NetworkBackground />
-         <div className="z-10 animate-spin rounded-full h-14 w-14 border-t-4 border-b-4 border-[#00ff88] mb-6 shadow-[0_0_15px_#00ff88]"></div>
-         <p className="z-10 text-lg font-semibold tracking-widest animate-pulse text-[#00e5ff] drop-shadow-[0_0_10px_#00e5ff]">Securing room access...</p>
-      </div>
-    );
-  }
+  const handleLobbyJoin = async (choices: LobbyJoinChoices) => {
+    setLobbyChoices(choices);
+    if (choices.displayName !== activeUserName) {
+      setActiveUserName(choices.displayName);
+      // Persist updated name & refresh token for the chosen name
+      try {
+        const sessionId = localStorage.getItem("dspaces_active_session");
+        if (sessionId) {
+          const db = getDb();
+          saveDb(
+            db.map((a: any) =>
+              a.email === sessionId || a.wallet === sessionId ? { ...a, name: choices.displayName } : a
+            )
+          );
+        }
+      } catch {}
+      await requestRoomToken(choices.displayName);
+    }
+    setCallStartAt(Date.now());
+    setElapsedSecs(0);
+    setJoinedCall(true);
+  };
 
+  // =========================================================================
+  // 1. Error State
+  // =========================================================================
   if (errorMsg) {
     return (
-      <div className="flex flex-col items-center justify-center h-screen bg-[#04050A] text-white text-center p-6">
-        <h1 className="text-3xl text-red-500 font-bold mb-4">Connection Error</h1>
-        <p className="text-gray-300 text-lg">{errorMsg}</p>
-        <button onClick={() => router.push("/")} className="mt-8 px-8 py-3 bg-blue-600 hover:bg-blue-500 rounded-xl font-bold transition-all">Go Back Home</button>
-      </div>
-    );
-  }
-
-  if (showPostScreen) {
-    return (
-      <div className="flex flex-col items-center justify-center h-screen bg-[#04050A] text-white relative overflow-hidden">
-         <NetworkBackground />
-         <div className="absolute inset-0 bg-black/60 backdrop-blur-md z-0"></div>
-         
-         <div className="z-10 bg-[#0f172a]/90 border border-gray-800/80 rounded-[2rem] p-10 shadow-[0_8px_40px_rgba(0,0,0,0.8)] flex flex-col items-center text-center max-w-md w-full mx-4 transition-all animate-fade-in-up">
-            <div className="w-20 h-20 bg-red-500/10 rounded-full flex items-center justify-center mb-6 border border-red-500/30 shadow-[0_0_25px_rgba(239,68,68,0.2)]">
-              <svg className="w-10 h-10 text-red-500" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M16 8l2-2m0 0l2-2m-2 2l-2 2m2 2l2 2M5 3a2 2 0 00-2 2v1c0 8.284 6.716 15 15 15h1a2 2 0 002-2v-3.28a1 1 0 00-.684-.948l-4.493-1.498a1 1 0 00-1.21.502l-1.13 2.257a11.042 11.042 0 01-5.516-5.517l2.257-1.128a1 1 0 00.502-1.21L9.228 3.683A1 1 0 008.279 3H5z"></path></svg>
-            </div>
-            
-            <h2 className="text-3xl font-extrabold mb-2 text-white tracking-tight">Meeting Ended</h2>
-            <p className="text-gray-400 text-sm mb-8 font-medium">Your secure connection has been concluded.</p>
-            
-            <div className="w-full flex justify-between items-center bg-black/50 p-5 rounded-2xl border border-gray-800/80 mb-4">
-              <span className="text-gray-400 font-bold text-sm tracking-wide uppercase">Duration</span>
-              <span className="text-[#00e5ff] font-black text-lg">{finalStats.duration}</span>
-            </div>
-            
-            <div className="w-full flex justify-between items-center bg-black/50 p-5 rounded-2xl border border-gray-800/80 mb-8">
-              <span className="text-gray-400 font-bold text-sm tracking-wide uppercase">Participants</span>
-              <span className="text-[#00ff88] font-black text-lg">{finalStats.participants} {finalStats.participants === 1 ? 'Person' : 'People'}</span>
-            </div>
-            
-            <button onClick={() => router.push("/")} className="w-full py-4 bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white font-black rounded-xl transition-all shadow-lg hover:shadow-blue-500/40 active:scale-[0.98]">
-              Return to Home
-            </button>
-         </div>
-         
-         <style dangerouslySetInnerHTML={{__html: `
-            @keyframes fadeInUp { from { opacity: 0; transform: translateY(20px); } to { opacity: 1; transform: translateY(0); } }
-            .animate-fade-in-up { animation: fadeInUp 0.5s cubic-bezier(0.16, 1, 0.3, 1) forwards; }
-         `}} />
-      </div>
-    );
-  }
-
-  if (!token || !serverUrl) {
-    return (
-      <div className="flex flex-col items-center justify-center h-screen bg-[#04050A] text-white relative">
-         <NetworkBackground />
-         <div className="z-10 animate-spin rounded-full h-14 w-14 border-t-4 border-b-4 border-[#00ff88] mb-6 shadow-[0_0_15px_#00ff88]"></div>
-         <p className="z-10 text-lg font-semibold tracking-widest animate-pulse text-[#00e5ff] drop-shadow-[0_0_10px_#00e5ff]">Connecting to secure room...</p>
-      </div>
-    );
-  }
-
-  return (
-    <div className={`room-stage relative flex flex-col h-[100dvh] w-full bg-[#04050A] overflow-hidden font-sans${isImportant ? " important-meeting" : ""}`}>
-      
-      <NetworkBackground />
-
-      <div className={`absolute top-6 left-1/2 transform -translate-x-1/2 z-[100] bg-[#0f172a] text-white px-6 py-3 rounded-full shadow-[0_0_15px_rgba(0,229,255,0.3)] flex items-center gap-3 border border-[#00e5ff]/30 transition-all duration-300 max-w-[min(92vw,36rem)] ${showToast ? 'opacity-100 translate-y-0' : 'opacity-0 -translate-y-10 pointer-events-none'}`}>
-        <svg className="w-5 h-5 text-[#00ff88]" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M5 13l4 4L19 7"></path></svg>
-        <span className="font-medium text-sm">{toastMsg || "Success!"}</span>
-      </div>
-
-      <div className="flex-none px-6 py-4 bg-black/40 backdrop-blur-xl border-b border-white/10 flex justify-between items-center z-40">
-        <h1 className="text-white text-base lg:text-lg font-bold truncate max-w-[200px] sm:max-w-xs drop-shadow-[0_0_8px_rgba(0,229,255,0.5)]">Room: <span className="text-cyan-300">{roomId}</span>{isImportant ? " · Important Meeting" : ""}</h1>
-        <div className="flex items-center gap-2">
-          <AboutDspacesButton onClick={() => setAboutOpen(true)} compact />
-          <button onClick={copyInviteLink} className="bg-white/5 hover:bg-white/10 text-white px-4 py-2 rounded-2xl text-sm font-semibold transition-all border border-white/10 hover:border-cyan-400/40 flex items-center gap-2 shadow-lg shadow-indigo-500/10">
-            <svg className="w-4 h-4 text-[#00e5ff]" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M13.828 10.172a4 4 0 00-5.656 0l-4 4a4 4 0 105.656 5.656l1.102-1.101m-.758-4.899a4 4 0 005.656 0l4-4a4 4 0 00-5.656-5.656l-1.1 1.1"></path></svg>
-            <span className="hidden sm:inline">Copy Invite Link</span>
-            <span className="sm:hidden">Copy</span>
+      <div className="min-h-screen bg-[#07080F] text-slate-100 flex items-center justify-center p-6">
+        <div className="max-w-md w-full rounded-2xl border border-rose-500/30 bg-[#0E1019] p-8 text-center space-y-4 shadow-2xl">
+          <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-rose-500/15 text-rose-400">
+            <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M12 9v4m0 4h.01M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z" />
+            </svg>
+          </div>
+          <h1 className="font-display text-2xl font-bold">Could not connect to room</h1>
+          <p className="text-sm text-slate-400">{errorMsg}</p>
+          <button type="button" onClick={() => router.push("/")} className="btn-primary w-full py-3 text-sm">
+            ← Return to Dashboard
           </button>
         </div>
       </div>
+    );
+  }
 
-      <RoomCallStage
-        token={token}
-        serverUrl={serverUrl}
-        onConnected={handleRoomConnected}
-        onDisconnected={handleRoomDisconnect}
-        showDynamicToast={showDynamicToast}
-        setMaxParticipants={setMaxParticipants}
-        isImportant={isImportant}
-        isHost={isHost}
-        isAdmin={isAdmin}
-        roomId={roomId}
-        avatars={avatarMap}
-        onTranscript={handleTranscriptSegment}
-      />
-
-      {!isAIPanelOpen && (
-        <button 
-          onClick={() => setIsAIPanelOpen(true)} 
-          className="dspaces-ask-ai absolute z-[30] md:z-[45] max-md:top-[4.75rem] max-md:right-3 max-md:bottom-auto bottom-24 right-4 sm:right-8 bg-white/10 hover:bg-white/15 text-white px-4 py-2.5 md:px-5 md:py-3 rounded-full shadow-lg shadow-cyan-500/20 border border-white/10 font-bold flex items-center gap-2 backdrop-blur-xl transition-all hover:scale-105 hover:border-cyan-400/40"
-        >
-          <span className="text-[#00ff88]">✨</span> Ask AI
-        </button>
-      )}
-
-      <div className={`absolute right-0 top-0 h-full w-full sm:w-[420px] bg-[#030712]/95 backdrop-blur-2xl z-[60] shadow-[-10px_0_30px_rgba(0,0,0,0.9)] border-l border-gray-800/50 flex flex-col transform transition-transform duration-300 ease-in-out ${isAIPanelOpen ? 'translate-x-0' : 'translate-x-full'}`}>
-        
-        <div className="flex items-center justify-between p-4 border-b border-gray-800/50">
-          <h2 className="text-lg font-extrabold text-transparent bg-clip-text bg-gradient-to-r from-[#00e5ff] to-[#00ff88] flex items-center gap-2">✨ AI Assistant</h2>
-          
+  // =========================================================================
+  // 2. 3-Step Token & SFU Handshake Progress State
+  // =========================================================================
+  if (!rawUserName || !token || !serverUrl) {
+    return (
+      <div className="min-h-screen bg-[#07080F] text-slate-100 flex items-center justify-center p-6 relative overflow-hidden">
+        <div className="voice-rings" aria-hidden="true">
+          <span />
+          <span />
+          <span />
+        </div>
+        <div className="relative z-10 max-w-sm w-full rounded-2xl border border-white/10 bg-[#0E1019]/90 backdrop-blur-xl p-7 space-y-5 shadow-2xl">
           <div className="flex items-center gap-3">
-            <select 
-              value={aiLanguage}
-              onChange={(e) => setAiLanguage(e.target.value)}
-              disabled={isRecording}
-              className="bg-gray-900 border border-[#00e5ff]/30 text-[#00e5ff] text-xs font-bold rounded-lg px-2 py-1.5 outline-none cursor-pointer disabled:opacity-50"
-              title="Preferred AI reply language. Speech is auto-detected."
-            >
-              <option value="Auto">🌐 Auto-detect</option>
-              <option value="English">🇬🇧 English</option>
-              <option value="Bengali">🇧🇩 বাংলা</option>
-              <option value="Spanish">🇪🇸 Spanish</option>
-              <option value="French">🇫🇷 French</option>
-              <option value="Hindi">🇮🇳 Hindi</option>
-            </select>
+            <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-brand-gradient font-display font-bold text-white">
+              d
+            </span>
+            <div>
+              <h1 className="font-display text-base font-bold">Preparing {roomId}</h1>
+              <p className="text-xs text-slate-400">Allocating decentralized SFU route…</p>
+            </div>
+          </div>
 
-            <button onClick={() => setIsAIPanelOpen(false)} className="text-gray-400 hover:text-white p-1.5 bg-gray-900 rounded-lg hover:bg-gray-800 transition-colors">
-              <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M6 18L18 6M6 6l12 12"></path></svg>
+          <ol className="space-y-2.5 text-xs" role="list">
+            <li className="flex items-center gap-2.5 text-emerald-400 font-medium">
+              <span>✓</span>
+              <span>Identity verified ({activeUserName})</span>
+            </li>
+            <li className="flex items-center gap-2.5 text-cyan-300 font-medium">
+              <span className="h-3.5 w-3.5 rounded-full border-2 border-cyan-400/30 border-t-cyan-400 motion-safe:animate-spin" />
+              <span>Negotiating dTelecom SFU token</span>
+            </li>
+            <li className="flex items-center gap-2.5 text-slate-500">
+              <span>○</span>
+              <span>Opening pre-join studio lobby</span>
+            </li>
+          </ol>
+        </div>
+      </div>
+    );
+  }
+
+  // =========================================================================
+  // 3. Post-Meeting Recap & Quality Screen
+  // =========================================================================
+  if (showPostScreen) {
+    return (
+      <div className="min-h-screen bg-[#07080F] text-slate-100 flex items-center justify-center p-4 relative overflow-hidden">
+        <div className="bg-aurora bg-aurora-static bg-aurora-subtle" />
+        <div className="relative z-10 max-w-lg w-full rounded-3xl border border-white/10 bg-[#0E1019]/95 backdrop-blur-2xl p-7 sm:p-9 shadow-2xl space-y-6 animate-enter">
+          <div className="flex flex-col items-center text-center">
+            <div className="flex h-16 w-16 items-center justify-center rounded-full border border-emerald-400/35 bg-emerald-500/15 mb-4 shadow-[0_0_30px_rgba(52,211,153,0.25)]">
+              <svg
+                className="w-8 h-8 text-emerald-400 animate-check"
+                fill="none"
+                stroke="currentColor"
+                viewBox="0 0 24 24"
+                aria-hidden="true"
+              >
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2.6" d="M5 13l4 4L19 7" />
+              </svg>
+            </div>
+            <h1 className="font-display text-2xl sm:text-3xl font-bold tracking-tight">
+              Great session, {activeUserName}!
+            </h1>
+            <p className="mt-1 text-xs sm:text-sm text-slate-400">
+              <span className="font-mono text-cyan-300">{roomId}</span> · {finalStats.duration} ·{" "}
+              {finalStats.participants} {finalStats.participants === 1 ? "person" : "people"}
+            </p>
+          </div>
+
+          {/* AI Summary Preview or Helpful Tip */}
+          {summary && !summary.startsWith("❌") ? (
+            <div className="rounded-2xl border border-cyan-400/30 bg-cyan-500/[0.08] p-4 space-y-2.5">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-bold text-cyan-300">✦ AI Meeting Summary Ready</span>
+                <Link
+                  href={`/meetings/${encodeURIComponent(meetingHistoryIdRef.current)}`}
+                  className="text-xs font-semibold text-cyan-300 hover:underline"
+                >
+                  Open full report →
+                </Link>
+              </div>
+              <p className="text-xs text-slate-200 line-clamp-3 leading-relaxed whitespace-pre-wrap">
+                {summary}
+              </p>
+            </div>
+          ) : (
+            <div className="rounded-2xl border border-white/[0.08] bg-[#151826] p-4 text-xs text-slate-400 leading-relaxed">
+              <strong className="text-slate-200">Tip for next time:</strong> Open{" "}
+              <span className="text-cyan-300 font-semibold">✦ AI Co-pilot</span> during your call to get automatic bilingual English + বাংলা meeting notes.
+            </div>
+          )}
+
+          {/* Call Quality Quick Rating */}
+          <div className="rounded-2xl border border-white/[0.08] bg-[#151826] p-4 flex items-center justify-between gap-3">
+            <span className="text-xs font-medium text-slate-300">
+              {qualityRating ? "Thanks for rating call quality!" : "How was audio & video quality?"}
+            </span>
+            <div className="flex items-center gap-1.5">
+              {["😞", "😐", "🙂", "😍"].map((face, idx) => (
+                <button
+                  key={face}
+                  type="button"
+                  onClick={() => setQualityRating(idx + 1)}
+                  aria-label={`Rate quality ${idx + 1} out of 4`}
+                  className={`h-9 w-9 rounded-xl border text-base transition-transform hover:scale-110 ${
+                    qualityRating === idx + 1
+                      ? "border-cyan-400 bg-cyan-500/20 scale-110"
+                      : "border-white/10 bg-white/[0.04]"
+                  }`}
+                >
+                  {face}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="flex flex-col sm:flex-row gap-2.5">
+            <button
+              type="button"
+              onClick={() => {
+                setShowPostScreen(false);
+                setJoinedCall(false);
+              }}
+              className="btn-secondary flex-1 py-3 text-sm"
+            >
+              Rejoin room
+            </button>
+            <button
+              type="button"
+              onClick={() => router.push("/")}
+              className="btn-primary flex-1 py-3 text-sm"
+            >
+              Back to Dashboard
             </button>
           </div>
         </div>
+      </div>
+    );
+  }
 
-        <div className="flex-1 overflow-hidden flex flex-col p-4 min-h-0">
-          
-          <div className="flex-1 overflow-y-auto pr-1 space-y-3 custom-scrollbar min-h-0 pb-2">
-            
-            <div className="bg-black/40 rounded-xl p-3.5 border border-gray-800/60 relative">
-              <div className="flex justify-between items-center mb-1">
-                <h3 className="text-[10px] text-gray-500 font-bold uppercase tracking-wider">Live Transcript ({aiLanguage === "Auto" ? "Auto-detect" : aiLanguage})</h3>
-                {(transcript || aiChatHistory.length > 0) && (
-                  <button onClick={handleClearTranscript} className="text-gray-400 hover:text-red-400 text-[10px] font-bold uppercase tracking-wider flex items-center gap-1 transition-colors">
-                    <svg className="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"></path></svg>
-                    Clear
-                  </button>
-                )}
-              </div>
-              {transcript ? (
-                <p className="text-gray-300 text-xs leading-relaxed whitespace-pre-wrap">{transcript}</p>
-              ) : (
-                <p className="text-xs text-gray-600">Start the server AI agent to transcribe everyone in the room...</p>
-              )}
-            </div>
+  // =========================================================================
+  // 4. Pre-Join Studio Lobby
+  // =========================================================================
+  if (!joinedCall) {
+    return (
+      <PreJoinLobby
+        roomId={roomId}
+        initialName={activeUserName}
+        avatar={myLocalAvatar}
+        isImportant={isImportant}
+        isHost={isHost}
+        onJoin={handleLobbyJoin}
+        onCopyInvite={copyInviteLink}
+      />
+    );
+  }
 
-            {summary && (
-              <div className="bg-blue-900/10 border border-[#00e5ff]/20 rounded-xl p-3.5 flex flex-col gap-3">
-                <div>
-                  <h3 className="font-bold text-[#00e5ff] mb-1.5 text-xs">AI Generated Summary</h3>
-                  <BilingualSummary
-                    summary={summary}
-                    onVisibleChange={(text) => {
-                      visibleSummaryRef.current = text;
+  // =========================================================================
+  // 5. LIVE CALL STUDIO (Zero Particle Canvas — Calm Focused Performance)
+  // =========================================================================
+  const transcriptBlocks = parseTranscriptBlocks(transcript);
+  const participantCount = Math.max(1, livePeople.length || 1);
+
+  return (
+    <div
+      className={`room-stage relative flex flex-col h-[100dvh] w-full bg-[#07080F] overflow-hidden font-sans${
+        isImportant ? " important-meeting" : ""
+      }`}
+    >
+      {/* Static Ambient Studio Vignette (Amber top tint in Spaces, subtle Violet/Cyan in Standard) */}
+      <div
+        aria-hidden="true"
+        className={`pointer-events-none absolute inset-0 z-0 ${
+          isImportant
+            ? "bg-[radial-gradient(ellipse_60%_35%_at_50%_0%,rgba(245,158,11,0.11),transparent_70%)]"
+            : "bg-[radial-gradient(ellipse_60%_35%_at_50%_0%,rgba(124,92,255,0.09),transparent_70%)]"
+        }`}
+      />
+
+      {/* Studio Top Bar */}
+      <header className="flex-none h-14 px-3 sm:px-5 bg-[#0E1019]/85 backdrop-blur-xl border-b border-white/[0.08] flex items-center justify-between gap-2 z-40">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <span className="hidden sm:flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-brand-gradient font-display font-bold text-xs text-white">
+            d
+          </span>
+          <h1 className="font-mono text-xs sm:text-sm font-bold text-white truncate">
+            {roomId}
+          </h1>
+
+          {isImportant && (
+            <span className="hidden md:inline-flex items-center gap-1 rounded-full border border-amber-400/35 bg-amber-500/15 px-2.5 py-0.5 text-xs font-semibold text-amber-300">
+              🎙️ Spaces
+            </span>
+          )}
+
+          {/* Live Call Timer */}
+          <span className="inline-flex items-center gap-1.5 rounded-lg border border-white/10 bg-[#151826] px-2.5 py-1 font-mono text-xs text-slate-300">
+            <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" aria-hidden="true" />
+            {formatClock(elapsedSecs)}
+          </span>
+
+          {/* Participant Counter */}
+          <button
+            type="button"
+            onClick={() => setSideTab((cur) => (cur === "people" ? null : "people"))}
+            aria-label="Toggle participants list"
+            className={`hidden sm:inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-semibold transition-colors ${
+              sideTab === "people"
+                ? "border-[#7c5cff] bg-[#7c5cff]/20 text-white"
+                : "border-white/10 bg-[#151826] text-slate-300 hover:border-white/25"
+            }`}
+          >
+            <span>👥 {participantCount}</span>
+          </button>
+
+          {/* Privacy Banner: Visible whenever AI Transcription is Active */}
+          {isRecording && (
+            <button
+              type="button"
+              onClick={() => {
+                setSideTab("ai");
+                setAiSubTab("transcript");
+              }}
+              className="inline-flex items-center gap-1.5 rounded-full border border-cyan-400/40 bg-cyan-500/15 px-2.5 py-1 text-xs font-semibold text-cyan-300"
+            >
+              <span className="h-2 w-2 rounded-full bg-rose-400 motion-safe:animate-pulse" aria-hidden="true" />
+              <span className="hidden sm:inline">AI Transcribing</span>
+              <span className="font-mono">{formatClock(aiElapsedSecs)}</span>
+            </button>
+          )}
+        </div>
+
+        {/* Right Topbar Controls */}
+        <div className="flex items-center gap-2">
+          {/* Emoji Reaction Picker */}
+          <div className="relative">
+            <button
+              type="button"
+              onClick={() => setReactionsOpen((v) => !v)}
+              aria-label="Send reaction"
+              aria-expanded={reactionsOpen}
+              className="btn-secondary h-9 px-2.5 text-xs"
+            >
+              <span>😀</span>
+              <span className="hidden lg:inline">React</span>
+            </button>
+            {reactionsOpen && (
+              <div className="absolute right-0 top-11 z-50 flex items-center gap-1 rounded-full border border-white/15 bg-[#0E1019]/95 p-1.5 shadow-2xl backdrop-blur-xl animate-enter">
+                {REACTION_EMOJIS.map((em) => (
+                  <button
+                    key={em}
+                    type="button"
+                    onClick={() => {
+                      sendReactionRef.current?.(em);
+                      setReactionsOpen(false);
                     }}
-                    className={`text-xs whitespace-pre-wrap leading-relaxed ${summary.startsWith('❌') ? 'text-red-400' : 'text-gray-200'}`}
-                  />
-                </div>
-                
-                {!summary.startsWith('❌') && (
-                  <div className="flex items-center gap-2 pt-2 border-t border-[#00e5ff]/10">
-                    <button onClick={handleCopySummary} className="flex-1 bg-gray-900 hover:bg-gray-800 text-gray-300 py-2 rounded-lg text-[10px] font-bold transition-colors border border-gray-700 flex justify-center items-center gap-1.5">
-                      <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z"></path></svg>
-                      Copy
-                    </button>
-                    <button onClick={handleDownloadReport} className="flex-1 bg-blue-600/20 hover:bg-blue-600/40 text-[#00e5ff] py-2 rounded-lg text-[10px] font-bold transition-colors border border-blue-500/30 flex justify-center items-center gap-1.5 shadow-[0_0_10px_rgba(0,229,255,0.1)]">
-                      <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"></path></svg>
-                      Download Report
-                    </button>
-                  </div>
-                )}
-              </div>
-            )}
-
-            {aiChatHistory.length > 0 && (
-              <div className="border-t border-gray-800/50 pt-3 space-y-2.5">
-                <h4 className="text-[10px] text-[#00ff88] font-bold uppercase tracking-wider">AI Chat Discussions</h4>
-                {aiChatHistory.map((msg, i) => (
-                  <div key={i} className={`flex flex-col max-w-[85%] rounded-xl p-2.5 text-xs leading-relaxed ${msg.sender === "user" ? "bg-blue-600/20 border border-blue-500/30 ml-auto text-blue-200" : "bg-gray-800/40 border border-gray-700/40 mr-auto text-gray-300"}`}>
-                    <span className="text-[9px] font-bold uppercase mb-1 opacity-50">{msg.sender === "user" ? "You" : "AI Assistant"}</span>
-                    <p className="whitespace-pre-wrap">{msg.text}</p>
-                  </div>
+                    aria-label={`React with ${em}`}
+                    className="h-9 w-9 rounded-full text-lg hover:bg-white/10 transition-transform hover:scale-125"
+                  >
+                    {em}
+                  </button>
                 ))}
-                {loadingChat && (
-                  <div className="bg-gray-800/20 border border-gray-800 animate-pulse mr-auto rounded-xl p-2.5 text-xs text-[#00e5ff] max-w-[85%]">
-                    AI is thinking...
-                  </div>
-                )}
-                <div ref={chatEndRef} />
               </div>
             )}
           </div>
 
-          <div className="mt-auto border-t border-gray-800/60 pt-3 space-y-3 bg-gray-950 flex-shrink-0">
-            
-            {transcript && (
-              <form onSubmit={handleSendAiQuestion} className="flex gap-2 items-center bg-black/50 border border-gray-800 rounded-xl p-1.5 focus-within:border-[#00e5ff]/40 transition-colors">
-                <input 
-                  type="text" 
-                  value={aiChatInput}
-                  onChange={(e) => setAiChatInput(e.target.value)}
-                  placeholder={aiLanguage === "Auto" ? "Ask in any language..." : `Ask in ${aiLanguage}...`} 
-                  disabled={loadingChat}
-                  className="flex-1 bg-transparent text-xs text-white outline-none px-2 py-1.5 placeholder-gray-600 disabled:opacity-50"
-                />
-                <button 
-                  type="submit" 
-                  disabled={loadingChat || !aiChatInput.trim()}
-                  className="bg-[#0f172a] border border-gray-700 hover:border-[#00ff88]/50 text-white p-2 rounded-lg transition-colors disabled:opacity-30 flex-shrink-0"
-                >
-                  <svg className="w-3.5 h-3.5 text-[#00ff88]" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M14 5l7 7m0 0l-7 7m7-7H3"></path></svg>
-                </button>
-              </form>
+          {/* Copy Invite Link (Morphs to ✓ Copied!) */}
+          <button
+            type="button"
+            onClick={copyInviteLink}
+            className="btn-secondary h-9 px-3 text-xs"
+          >
+            {copiedLink ? (
+              <span className="text-emerald-400 font-semibold">✓ Copied!</span>
+            ) : (
+              <>
+                <svg className="w-3.5 h-3.5 text-cyan-400" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M13.828 10.172a4 4 0 00-5.656 0l-4 4a4 4 0 105.656 5.656l1.102-1.101m-.758-4.899a4 4 0 005.656 0l4-4a4 4 0 00-5.656-5.656l-1.1 1.1" />
+                </svg>
+                <span className="hidden sm:inline">Invite</span>
+              </>
             )}
+          </button>
 
-            <div className="flex flex-col gap-2 pb-1">
-              <div className="rounded-xl border border-white/10 bg-black/40 p-2.5">
-                <p className="text-[10px] font-bold uppercase tracking-wider text-gray-500 mb-2">Select Summary Language</p>
-                <div className="flex flex-col gap-1.5">
-                  {([
-                    { value: "English", label: "1. English" },
-                    { value: "Bengali", label: "2. Bengali" },
-                    { value: "Both", label: "3. Both (English & Bengali)" },
-                  ] as const).map((option) => (
-                    <label key={option.value} className="flex items-center gap-2 text-xs text-gray-200 cursor-pointer">
-                      <input
-                        type="radio"
-                        name="summary-language"
-                        value={option.value}
-                        checked={summaryLanguage === option.value}
-                        onChange={() => setSummaryLanguage(option.value)}
-                        className="accent-cyan-400"
-                      />
-                      {option.label}
-                    </label>
+          {/* Unified Side Panel Trigger: ✦ AI Co-pilot */}
+          <button
+            type="button"
+            onClick={() => setSideTab((cur) => (cur === "ai" ? null : "ai"))}
+            className={`inline-flex items-center gap-1.5 h-9 px-3.5 rounded-xl border text-xs font-bold transition-all ${
+              sideTab === "ai"
+                ? "border-cyan-400 bg-cyan-400 text-slate-950 shadow-lg shadow-cyan-500/20"
+                : "border-cyan-400/35 bg-cyan-500/12 text-cyan-300 hover:bg-cyan-500/20"
+            }`}
+          >
+            <span>✦ AI</span>
+            <span className="hidden md:inline">Co-pilot</span>
+          </button>
+        </div>
+      </header>
+
+      {/* Workspace Body: Video Stage + Collapsible Right Side Panel */}
+      <div className="flex-1 min-h-0 flex relative overflow-hidden">
+        <RoomCallStage
+          token={token}
+          serverUrl={serverUrl}
+          micEnabled={lobbyChoices.micEnabled}
+          camEnabled={lobbyChoices.camEnabled}
+          audioDeviceId={lobbyChoices.audioDeviceId}
+          videoDeviceId={lobbyChoices.videoDeviceId}
+          onConnected={handleRoomConnected}
+          onDisconnected={handleRoomDisconnect}
+          showDynamicToast={showDynamicToast}
+          setMaxParticipants={setMaxParticipants}
+          isImportant={isImportant}
+          isHost={isHost}
+          isAdmin={isAdmin}
+          roomId={roomId}
+          avatars={avatarMap}
+          onTranscript={handleTranscriptSegment}
+          onPeopleChange={setLivePeople}
+          onSendReactionRef={sendReactionRef}
+          onModerationRef={moderationRef}
+        />
+
+        {/* Unified Studio Side Panel: [ ✦ AI Co-pilot | 👥 People | 💬 Chat ] */}
+        {sideTab && (
+          <aside
+            aria-label="Room side panel"
+            className="max-md:fixed max-md:inset-x-0 max-md:bottom-0 max-md:top-14 z-50 w-full md:w-[390px] shrink-0 border-l border-white/[0.08] bg-[#0E1019]/98 backdrop-blur-2xl flex flex-col overflow-hidden animate-enter"
+          >
+            {/* Top-Level Drawer Tabs */}
+            <div className="flex items-center justify-between gap-2 px-3 py-2.5 border-b border-white/[0.08] bg-[#151826]/70">
+              <div role="tablist" aria-label="Side panel sections" className="flex items-center gap-1">
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={sideTab === "ai"}
+                  onClick={() => setSideTab("ai")}
+                  className={`rounded-lg px-3 py-1.5 text-xs font-bold transition-colors ${
+                    sideTab === "ai"
+                      ? "bg-cyan-400 text-slate-950"
+                      : "text-slate-400 hover:text-white"
+                  }`}
+                >
+                  ✦ AI Co-pilot
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={sideTab === "people"}
+                  onClick={() => setSideTab("people")}
+                  className={`rounded-lg px-3 py-1.5 text-xs font-bold transition-colors ${
+                    sideTab === "people"
+                      ? "bg-[#7c5cff] text-white"
+                      : "text-slate-400 hover:text-white"
+                  }`}
+                >
+                  👥 People ({participantCount})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const chatBtn = document.querySelector(".lk-chat-toggle") as HTMLButtonElement | null;
+                    chatBtn?.click();
+                    setSideTab(null);
+                  }}
+                  className="rounded-lg px-3 py-1.5 text-xs font-bold text-slate-400 hover:text-white transition-colors"
+                >
+                  💬 Chat
+                </button>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setSideTab(null)}
+                aria-label="Close side panel"
+                className="rounded-lg p-1.5 text-slate-400 hover:bg-white/10 hover:text-white transition-colors"
+              >
+                <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M6 18L18 6M6 6l12 12" />
+                </svg>
+              </button>
+            </div>
+
+            {sideTab === "people" ? (
+              /* PEOPLE DIRECTORY TAB */
+              <div className="flex-1 overflow-y-auto p-4 space-y-3 custom-scrollbar">
+                <div className="flex items-center justify-between text-xs text-slate-400">
+                  <span>In this room ({participantCount})</span>
+                  <button
+                    type="button"
+                    onClick={() => setAboutOpen(true)}
+                    className="text-cyan-400 hover:underline font-medium"
+                  >
+                    Room Guide
+                  </button>
+                </div>
+
+                <ul className="space-y-2" role="list">
+                  {livePeople.map((p) => (
+                    <li
+                      key={p.identity}
+                      className="rounded-xl border border-white/[0.08] bg-[#151826] p-3 flex items-center justify-between gap-2"
+                    >
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2">
+                          <span className="text-xs sm:text-sm font-semibold text-white truncate">
+                            {p.name}
+                            {p.isLocal ? " (You)" : ""}
+                          </span>
+                          {p.isSpeaking && (
+                            <span className="h-2 w-2 rounded-full bg-emerald-400 shadow-[0_0_8px_#34d399]" title="Speaking" />
+                          )}
+                        </div>
+                        <span className="text-xs text-slate-400">{p.roleLabel}</span>
+                      </div>
+
+                      <div className="flex items-center gap-1.5 shrink-0 text-xs">
+                        <span title={p.micEnabled ? "Mic active" : "Mic muted"}>
+                          {p.micEnabled ? "🎤" : "🔇"}
+                        </span>
+                        <span title={p.camEnabled ? "Camera on" : "Camera off"}>
+                          {p.camEnabled ? "📷" : ""}
+                        </span>
+                        {isHost && !p.isLocal && (
+                          <>
+                            {p.micEnabled && (
+                              <button
+                                type="button"
+                                onClick={() => void moderationRef.current?.mute(p.identity)}
+                                className="rounded-lg border border-white/10 bg-white/5 px-2 py-1 text-xs font-medium text-slate-200 hover:border-cyan-400/40"
+                              >
+                                Mute
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => void moderationRef.current?.kick(p.identity)}
+                              className="rounded-lg border border-rose-500/25 bg-rose-500/10 px-2 py-1 text-xs font-medium text-rose-300 hover:bg-rose-500/20"
+                            >
+                              Remove
+                            </button>
+                          </>
+                        )}
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ) : (
+              /* ✦ AI CO-PILOT TAB */
+              <div className="flex-1 min-h-0 flex flex-col">
+                {/* Recording Control Strip right in the Header */}
+                <div className="p-3.5 border-b border-white/[0.08] space-y-2.5 bg-[#0B0D17]">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <label htmlFor="ai-reply-lang" className="text-xs text-slate-400">
+                        Reply:
+                      </label>
+                      <select
+                        id="ai-reply-lang"
+                        value={aiLanguage}
+                        onChange={(e) => setAiLanguage(e.target.value)}
+                        disabled={isRecording}
+                        className="rounded-lg border border-white/10 bg-[#151826] px-2 py-1 text-xs font-semibold text-cyan-300 outline-none disabled:opacity-50"
+                      >
+                        <option value="Auto">🌐 Auto</option>
+                        <option value="English">🇬🇧 English</option>
+                        <option value="Bengali">🇧🇩 বাংলা</option>
+                        <option value="Hindi">🇮🇳 हिन्दी</option>
+                        <option value="Spanish">🇪🇸 Español</option>
+                      </select>
+                    </div>
+
+                    {/* Segmented Summary Language Selector */}
+                    <div
+                      role="group"
+                      aria-label="Summary output language"
+                      className="inline-flex rounded-lg border border-white/10 bg-[#151826] p-0.5 text-xs"
+                    >
+                      {(
+                        [
+                          { v: "English", l: "EN" },
+                          { v: "Bengali", l: "বাং" },
+                          { v: "Both", l: "Both" },
+                        ] as const
+                      ).map((opt) => (
+                        <button
+                          key={opt.v}
+                          type="button"
+                          onClick={() => setSummaryLanguage(opt.v)}
+                          className={`rounded-md px-2 py-0.5 font-semibold transition-colors ${
+                            summaryLanguage === opt.v
+                              ? "bg-cyan-400 text-slate-950"
+                              : "text-slate-400 hover:text-white"
+                          }`}
+                        >
+                          {opt.l}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  {!isRecording ? (
+                    <button
+                      type="button"
+                      onClick={handleStartAI}
+                      disabled={loadingAI}
+                      className="btn-primary w-full py-2.5 text-xs"
+                    >
+                      <span>● Start Live AI Transcription</span>
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={handleStopAI}
+                      className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-rose-500 hover:bg-rose-600 text-white font-semibold py-2.5 text-xs transition-colors shadow-lg shadow-rose-500/20"
+                    >
+                      <span className="h-2 w-2 rounded-full bg-white motion-safe:animate-pulse" aria-hidden="true" />
+                      <span>Stop & Generate Summary ({formatClock(aiElapsedSecs)})</span>
+                    </button>
+                  )}
+
+                  {loadingAI && (
+                    <div className="flex items-center justify-center gap-2 text-xs text-cyan-300 pt-1">
+                      <span className="ai-dot" />
+                      <span className="ai-dot" />
+                      <span className="ai-dot" />
+                      <span>Restoring script & summarizing…</span>
+                    </div>
+                  )}
+                </div>
+
+                {/* Sub-tabs: Transcript | Summary | Ask AI */}
+                <div
+                  role="tablist"
+                  aria-label="AI assistant views"
+                  className="grid grid-cols-3 border-b border-white/[0.08] bg-[#151826]/40 text-xs font-semibold"
+                >
+                  {(
+                    [
+                      { key: "transcript", label: "Transcript" },
+                      { key: "summary", label: summary ? "Summary ✦" : "Summary" },
+                      { key: "ask", label: "Ask AI" },
+                    ] as const
+                  ).map((t) => (
+                    <button
+                      key={t.key}
+                      type="button"
+                      role="tab"
+                      aria-selected={aiSubTab === t.key}
+                      onClick={() => setAiSubTab(t.key)}
+                      className={`py-2.5 border-b-2 transition-colors ${
+                        aiSubTab === t.key
+                          ? "border-cyan-400 text-cyan-300"
+                          : "border-transparent text-slate-400 hover:text-slate-200"
+                      }`}
+                    >
+                      {t.label}
+                    </button>
                   ))}
                 </div>
+
+                {/* Sub-tab Body */}
+                <div className="flex-1 overflow-y-auto p-3.5 space-y-3 custom-scrollbar min-h-0">
+                  {aiSubTab === "transcript" && (
+                    <>
+                      <div className="flex items-center justify-between text-xs text-slate-400">
+                        <span>Live Speech Log</span>
+                        {transcript && (
+                          <button
+                            type="button"
+                            onClick={handleClearTranscript}
+                            className="text-slate-400 hover:text-rose-400 font-medium"
+                          >
+                            Clear
+                          </button>
+                        )}
+                      </div>
+
+                      {transcriptBlocks.length === 0 ? (
+                        <div className="rounded-xl border border-dashed border-white/10 bg-[#151826]/50 p-6 text-center text-xs text-slate-400 leading-relaxed">
+                          Click <strong className="text-slate-200">Start Live AI Transcription</strong> above so the Gemini server agent joins and captures everyone’s speech in real time.
+                        </div>
+                      ) : (
+                        <div className="space-y-2.5">
+                          {transcriptBlocks.map((b, i) => (
+                            <div
+                              key={i}
+                              className="rounded-xl border border-white/[0.07] bg-[#151826] p-3 space-y-1"
+                            >
+                              <span className="text-xs font-bold text-cyan-300">{b.speaker}</span>
+                              <p className="text-xs text-slate-200 leading-relaxed whitespace-pre-wrap">
+                                {b.text}
+                                {isRecording && i === transcriptBlocks.length - 1 && (
+                                  <span className="inline-block w-1.5 h-3.5 ml-1 bg-cyan-400 align-middle motion-safe:animate-pulse" />
+                                )}
+                              </p>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </>
+                  )}
+
+                  {aiSubTab === "summary" && (
+                    <>
+                      {summary ? (
+                        <div className="rounded-xl border border-cyan-400/25 bg-cyan-500/[0.06] p-4 space-y-3">
+                          <BilingualSummary
+                            summary={summary}
+                            onVisibleChange={(txt) => {
+                              visibleSummaryRef.current = txt;
+                            }}
+                            className={`text-xs sm:text-sm whitespace-pre-wrap leading-relaxed ${
+                              summary.startsWith("❌") ? "text-rose-400" : "text-slate-100"
+                            }`}
+                          />
+
+                          {!summary.startsWith("❌") && (
+                            <div className="flex items-center gap-2 pt-2.5 border-t border-cyan-400/15">
+                              <button
+                                type="button"
+                                onClick={handleCopySummary}
+                                className="btn-secondary flex-1 py-2 text-xs"
+                              >
+                                Copy
+                              </button>
+                              <button
+                                type="button"
+                                onClick={handleDownloadReport}
+                                className="btn-primary flex-1 py-2 text-xs"
+                              >
+                                Download .txt
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      ) : (
+                        <div className="rounded-xl border border-dashed border-white/10 bg-[#151826]/50 p-6 text-center text-xs text-slate-400 leading-relaxed">
+                          {loadingAI
+                            ? "Generating structured summary…"
+                            : "Once you stop AI recording, your structured English / বাংলা summary will appear here and save to Meetings."}
+                        </div>
+                      )}
+                    </>
+                  )}
+
+                  {aiSubTab === "ask" && (
+                    <div className="space-y-3">
+                      {!transcript ? (
+                        <div className="rounded-xl border border-dashed border-white/10 bg-[#151826]/50 p-6 text-center text-xs text-slate-400">
+                          Start AI transcription first so Gemini has conversation context to answer your questions.
+                        </div>
+                      ) : (
+                        <>
+                          {/* 1-Click Suggestion Chips */}
+                          {aiChatHistory.length === 0 && (
+                            <div className="space-y-1.5">
+                              <p className="text-xs font-semibold text-slate-400">Quick prompts</p>
+                              <div className="flex flex-wrap gap-1.5">
+                                {AI_QUICK_PROMPTS.map((q) => (
+                                  <button
+                                    key={q}
+                                    type="button"
+                                    onClick={() => void submitAiQuestion(q)}
+                                    className="rounded-lg border border-cyan-400/25 bg-cyan-500/10 px-2.5 py-1.5 text-xs text-cyan-200 hover:bg-cyan-500/20 transition-colors text-left"
+                                  >
+                                    {q}
+                                  </button>
+                                ))}
+                              </div>
+                            </div>
+                          )}
+
+                          {aiChatHistory.map((msg, i) => (
+                            <div
+                              key={i}
+                              className={`rounded-xl p-3 text-xs leading-relaxed max-w-[90%] ${
+                                msg.sender === "user"
+                                  ? "ml-auto bg-[#7c5cff]/25 border border-[#7c5cff]/40 text-white"
+                                  : "mr-auto bg-[#151826] border border-white/10 text-slate-200"
+                              }`}
+                            >
+                              <span className="block text-[11px] font-bold text-cyan-300 mb-1">
+                                {msg.sender === "user" ? "You" : "✦ Gemini"}
+                              </span>
+                              <p className="whitespace-pre-wrap">{msg.text}</p>
+                            </div>
+                          ))}
+
+                          {loadingChat && (
+                            <div className="mr-auto rounded-xl border border-white/10 bg-[#151826] px-3.5 py-2.5 inline-flex items-center gap-1.5">
+                              <span className="ai-dot" />
+                              <span className="ai-dot" />
+                              <span className="ai-dot" />
+                            </div>
+                          )}
+                          <div ref={chatEndRef} />
+                        </>
+                      )}
+                    </div>
+                  )}
+                </div>
+
+                {/* Persistent Ask AI Input Footer when transcript exists */}
+                {transcript && (
+                  <form
+                    onSubmit={handleSendAiQuestion}
+                    className="p-3 border-t border-white/[0.08] bg-[#0B0D17] flex items-center gap-2"
+                  >
+                    <label htmlFor="room-ask-ai-input" className="visually-hidden">
+                      Ask AI about this meeting
+                    </label>
+                    <input
+                      id="room-ask-ai-input"
+                      type="text"
+                      value={aiChatInput}
+                      onChange={(e) => setAiChatInput(e.target.value)}
+                      placeholder={
+                        aiLanguage === "Auto"
+                          ? "Ask Gemini about the call…"
+                          : `Ask in ${aiLanguage}…`
+                      }
+                      disabled={loadingChat}
+                      className="flex-1 h-10 rounded-xl border border-white/10 bg-[#151826] px-3 text-xs text-white placeholder:text-slate-500 outline-none focus:border-cyan-400"
+                    />
+                    <button
+                      type="submit"
+                      disabled={loadingChat || !aiChatInput.trim()}
+                      aria-label="Send question to AI"
+                      className="btn-primary h-10 w-10 p-0 rounded-xl shrink-0"
+                    >
+                      <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2.2" d="M14 5l7 7m0 0l-7 7m7-7H3" />
+                      </svg>
+                    </button>
+                  </form>
+                )}
               </div>
-              {!isRecording ? (
-                <button onClick={handleStartAI} className="w-full bg-gradient-to-r from-green-600 to-green-500 hover:from-green-500 hover:to-green-400 text-white font-bold py-2.5 rounded-xl transition-all text-xs shadow-[0_0_15px_rgba(0,255,136,0.1)]">
-                  Start AI Recording
-                </button>
-              ) : (
-                <button onClick={handleStopAI} className="w-full bg-gradient-to-r from-red-600 to-red-500 hover:from-red-500 hover:to-red-400 text-white font-bold py-2.5 rounded-xl transition-all text-xs shadow-lg flex items-center justify-center gap-2">
-                  <span className="w-1.5 h-1.5 bg-white rounded-full animate-pulse"></span> Stop & Generate Summary
-                </button>
-              )}
-              {loadingAI && <p className="text-center text-[10px] text-[#00e5ff] font-medium animate-pulse">Translating & Processing...</p>}
-            </div>
-          </div>
-        </div>
+            )}
+          </aside>
+        )}
       </div>
-      
+
       <AboutDspacesModal open={aboutOpen} onClose={() => setAboutOpen(false)} />
 
-      <style dangerouslySetInnerHTML={{__html: `
-        .lk-participant-placeholder { background: transparent !important; }
-        .lk-participant-placeholder svg { display: none !important; }
-        .custom-scrollbar::-webkit-scrollbar { width: 4px; }
-        .custom-scrollbar::-webkit-scrollbar-track { background: transparent; }
-        .custom-scrollbar::-webkit-scrollbar-thumb { background: #334155; border-radius: 10px; }
-        .custom-scrollbar::-webkit-scrollbar-thumb:hover { background: #475569; }
-      `}} />
+      <style
+        dangerouslySetInnerHTML={{
+          __html: `
+            .lk-participant-placeholder { background: transparent !important; }
+            .lk-participant-placeholder svg { display: none !important; }
+          `,
+        }}
+      />
     </div>
   );
 }
 
 export default function RoomPage() {
   return (
-    <Suspense fallback={
-      <div className="flex flex-col items-center justify-center h-screen bg-[#04050A] text-white">
-        <div className="animate-spin rounded-full h-14 w-14 border-t-4 border-b-4 border-[#00ff88] mb-6 shadow-[0_0_15px_#00ff88]"></div>
-        <p className="text-lg font-semibold animate-pulse text-[#00e5ff] drop-shadow-[0_0_10px_#00e5ff]">Loading secure room...</p>
-      </div>
-    }>
+    <Suspense
+      fallback={
+        <div className="flex items-center justify-center h-screen bg-[#07080F] text-cyan-400 font-display font-bold">
+          Loading dSpaces Studio…
+        </div>
+      }
+    >
       <RoomContent />
     </Suspense>
   );

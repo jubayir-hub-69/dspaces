@@ -11,7 +11,7 @@ import {
   type ImportantRole,
 } from "../lib/important-meetings";
 import { updateStageParticipant } from "../lib/moderation-client";
-import { isHostRole, isManagerRole } from "../lib/types";
+import { isAiAgent, isHostRole, isManagerRole } from "../lib/types";
 
 const MEETING_TOPIC = "dspaces-important-meeting";
 
@@ -44,10 +44,10 @@ function deriveRole(identity: string, metadata: string | undefined, canPublish: 
 }
 
 function roleLabel(role: ImportantRole) {
-  if (role === "supreme_host") return "Supreme Host";
-  if (role === "cohost") return "Co-Host";
-  if (role === "speaker") return "Speaker";
-  return "Listener";
+  if (role === "supreme_host") return "👑 Host";
+  if (role === "cohost") return "🛡️ Co-Host";
+  if (role === "speaker") return "🎤 Speaker";
+  return "🎧 Listener";
 }
 
 export function ImportantMeetingControls({
@@ -85,7 +85,7 @@ export function ImportantMeetingControls({
 
   const snapshotPeople = useCallback(() => {
     if (!room) return;
-    const remote = Array.from(room.participants.values());
+    const remote = Array.from(room.participants.values()).filter((p) => !isAiAgent(p));
     const all = [room.localParticipant, ...remote];
     const hostGuess =
       all.find((p) => parseImportantMeta(p.metadata).role === "supreme_host")?.identity ||
@@ -145,7 +145,7 @@ export function ImportantMeetingControls({
 
     if (canPublish && !wasPublishRef.current) {
       setHandRaised(false);
-      toastRef.current("The host allowed you to speak. You can now unmute your microphone.");
+      toastRef.current("You're invited on stage! You can now unmute your microphone.");
     }
 
     if (wasPublishRef.current && !canPublish) {
@@ -157,11 +157,11 @@ export function ImportantMeetingControls({
       } catch {
         // Ignore if tracks cannot be unpublished locally.
       }
-      toastRef.current("You were moved back to listener. Raise your hand to request the mic.");
+      toastRef.current("You were moved back to audience. Raise your hand to request the mic.");
     }
 
     if (isCoHostUser && !wasCoHostRef.current) {
-      toastRef.current("You are now a co-host. You can manage the stage.");
+      toastRef.current("You are now a co-host and can manage speakers.");
     }
 
     if (wasCoHostRef.current && !isCoHostUser) {
@@ -194,7 +194,7 @@ export function ImportantMeetingControls({
             if (prev.some((hand) => hand.identity === decoded.identity)) return prev;
             return [...prev, { identity: decoded.identity, name: decoded.name || decoded.identity }];
           });
-          toastRef.current(`${decoded.name || decoded.identity} raised their hand`);
+          toastRef.current(`✋ ${decoded.name || decoded.identity} raised their hand`);
           return;
         }
         if (decoded?.type === "HAND_RESOLVED" && decoded.identity) {
@@ -205,11 +205,11 @@ export function ImportantMeetingControls({
           setRaisedHands((prev) => prev.filter((hand) => hand.identity !== decoded.identity));
           if (decoded.identity === room.localParticipant.identity) {
             setHandRaised(false);
-            toastRef.current("Your request to speak was denied.");
+            toastRef.current("Your request to speak was declined.");
           }
         }
       } catch {
-        // Ignore non-JSON data channel payloads (e.g. chat).
+        // Ignore non-JSON data channel payloads.
       }
     };
 
@@ -228,7 +228,7 @@ export function ImportantMeetingControls({
     };
     sendMessage(payload);
     setHandRaised(true);
-    showDynamicToast("Hand raised. Waiting for the host to allow you to speak.");
+    showDynamicToast("✋ Hand raised — waiting for host approval.");
   }, [room, sendMessage, handRaised, showDynamicToast]);
 
   const runAction = useCallback(
@@ -262,7 +262,7 @@ export function ImportantMeetingControls({
       setRaisedHands((prev) => prev.filter((hand) => hand.identity !== identity));
       sendMessage({ type: "HAND_DENIED", identity });
       sendMessage({ type: "HAND_RESOLVED", identity });
-      showDynamicToast(`Denied ${identity}`);
+      showDynamicToast(`Dismissed hand from ${identity}`);
     },
     [sendMessage, showDynamicToast]
   );
@@ -281,43 +281,78 @@ export function ImportantMeetingControls({
             <button
               type="button"
               onClick={() => setPanelOpen((open) => !open)}
-              className="rounded-2xl border border-white/10 bg-white/10 px-4 py-2.5 text-sm font-bold text-white backdrop-blur-xl shadow-lg shadow-indigo-500/20 transition-all hover:border-cyan-400/40 hover:shadow-cyan-500/20"
+              className={`inline-flex items-center gap-2 rounded-full border px-3.5 py-2 text-xs font-bold backdrop-blur-xl shadow-lg transition-all ${
+                raisedHands.length > 0
+                  ? "border-amber-400/60 bg-amber-500 text-black shadow-amber-500/30"
+                  : "border-white/15 bg-[#0E1019]/90 text-slate-100 hover:border-amber-400/40"
+              }`}
             >
-              Participants{raisedHands.length > 0 ? ` (${raisedHands.length})` : ""}
+              <span>{raisedHands.length > 0 ? `✋ ${raisedHands.length} Raised` : "Stage Queue"}</span>
             </button>
           </div>
+
           {panelOpen && (
-            <div className="important-meeting-sidebar rounded-2xl border border-white/10 bg-slate-950/90 backdrop-blur-2xl shadow-2xl shadow-indigo-500/10">
-              <div className="important-meeting-sidebar-header">
-                <strong>Participants</strong>
-                <button type="button" onClick={() => setPanelOpen(false)} className="rounded-xl border border-white/10 bg-white/5 px-3 py-1.5 text-xs font-bold text-gray-300 transition-all hover:text-white hover:border-white/30">Close</button>
+            <div className="important-meeting-sidebar rounded-2xl border border-white/10 bg-[#0E1019]/95 backdrop-blur-2xl shadow-2xl">
+              <div className="important-meeting-sidebar-header border-b border-white/10 pb-2.5">
+                <span className="font-display text-sm font-bold text-amber-300">Stage & Queue</span>
+                <button
+                  type="button"
+                  onClick={() => setPanelOpen(false)}
+                  className="rounded-lg border border-white/10 bg-white/5 px-2.5 py-1 text-xs font-semibold text-slate-300 hover:text-white"
+                >
+                  Close
+                </button>
               </div>
+
               {raisedHands.length > 0 && (
-                <div className="important-meeting-sidebar-section">
-                  <div className="important-meeting-sidebar-title">Raised hands</div>
+                <div className="important-meeting-sidebar-section space-y-2">
+                  <div className="text-xs font-bold uppercase tracking-wider text-amber-400">
+                    ✋ Requests to Speak ({raisedHands.length})
+                  </div>
                   {raisedHands.map((hand) => (
-                    <div key={hand.identity} className="important-meeting-sidebar-row">
-                      <div>{hand.name}</div>
-                      <button
-                        type="button"
-                        disabled={busyIdentity === `allow:${hand.identity}`}
-                        onClick={() => runAction(hand.identity, "allow", `Allowed ${hand.name} to speak`)}
-                        className="rounded-xl bg-gradient-to-r from-emerald-500 to-cyan-500 px-3 py-1.5 text-xs font-bold text-black shadow-lg shadow-emerald-500/20 transition-all hover:shadow-emerald-500/40 disabled:opacity-60"
-                      >
-                        {busyIdentity === `allow:${hand.identity}` ? "Allowing..." : "Allow"}
-                      </button>{" "}
-                      <button type="button" onClick={() => denyHand(hand.identity)} className="rounded-xl border border-white/10 bg-white/5 px-3 py-1.5 text-xs font-bold text-gray-200 transition-all hover:border-red-400/40 hover:text-white">
-                        Deny
-                      </button>
+                    <div
+                      key={hand.identity}
+                      className="rounded-xl border border-amber-400/30 bg-amber-500/10 p-2.5 flex items-center justify-between gap-2"
+                    >
+                      <span className="text-xs font-semibold text-white truncate">{hand.name}</span>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          disabled={busyIdentity === `allow:${hand.identity}`}
+                          onClick={() =>
+                            void runAction(hand.identity, "allow", `Invited ${hand.name} to speak`)
+                          }
+                          className="rounded-lg bg-amber-400 hover:bg-amber-300 px-2.5 py-1 text-xs font-bold text-black disabled:opacity-50"
+                        >
+                          {busyIdentity === `allow:${hand.identity}` ? "…" : "Allow"}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => denyHand(hand.identity)}
+                          className="rounded-lg border border-white/15 bg-white/5 px-2 py-1 text-xs font-semibold text-slate-200 hover:text-rose-300"
+                        >
+                          Dismiss
+                        </button>
+                      </div>
                     </div>
                   ))}
                 </div>
               )}
-              <div className="important-meeting-sidebar-section">
-                {remotes.length === 0 && <div>No other participants yet.</div>}
+
+              <div className="important-meeting-sidebar-section space-y-1.5">
+                <div className="text-xs font-bold uppercase tracking-wider text-slate-400">
+                  Everyone ({remotes.length + 1})
+                </div>
+                {remotes.length === 0 && (
+                  <p className="text-xs text-slate-500 py-2">No other participants yet.</p>
+                )}
                 {remotes.map((person) => (
-                  <div key={person.identity} className="important-meeting-sidebar-row">
-                    {person.name} [{roleLabel(person.role)}]
+                  <div
+                    key={person.identity}
+                    className="flex items-center justify-between gap-2 rounded-lg bg-white/[0.03] px-2.5 py-2 text-xs"
+                  >
+                    <span className="font-medium text-slate-200 truncate">{person.name}</span>
+                    <span className="text-slate-400 shrink-0">{roleLabel(person.role)}</span>
                   </div>
                 ))}
               </div>
@@ -332,9 +367,14 @@ export function ImportantMeetingControls({
             type="button"
             onClick={raiseHand}
             disabled={handRaised}
-            className="rounded-2xl border border-amber-400/30 bg-gradient-to-r from-amber-500 to-orange-500 px-4 py-2.5 text-sm font-bold text-black shadow-lg shadow-amber-500/20 transition-all hover:shadow-amber-500/40 disabled:from-slate-600 disabled:to-slate-600 disabled:text-white disabled:border-white/10"
+            className={`inline-flex items-center gap-2 rounded-full px-4 py-2 text-xs font-bold shadow-lg transition-all ${
+              handRaised
+                ? "border border-amber-400/35 bg-amber-500/20 text-amber-200 cursor-default"
+                : "btn-spaces"
+            }`}
           >
-            {handRaised ? "Hand Raised" : "Raise Hand"}
+            <span className={handRaised ? "motion-safe:animate-bounce" : ""}>✋</span>
+            <span>{handRaised ? "Hand raised · Waiting" : "Raise hand to speak"}</span>
           </button>
         </div>
       )}
