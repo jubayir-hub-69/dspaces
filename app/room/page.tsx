@@ -26,6 +26,7 @@ import {
 import { useToast } from "../../components/ToastProvider";
 import { upsertMeetingHistory } from "../../lib/meeting-history";
 import { getDb, isImageAvatar, saveDb } from "../../lib/account";
+import { BrowserDtelecomSttClient } from "../../lib/dtelecom-stt-client";
 import {
   appendGroupedTranscript,
   formatGroupedTranscript,
@@ -37,6 +38,12 @@ interface ChatMessage {
   sender: "user" | "ai";
   text: string;
 }
+
+type RoomHelpersHandle = {
+  collectAudioTracks: () => MediaStreamTrack[];
+  broadcastTranscript: (segment: TranscriptSegment) => void;
+  getActiveSpeakerName: () => string;
+};
 
 const LIVEKIT_ROOM_STYLE: CSSProperties = {
   height: "100%",
@@ -144,8 +151,6 @@ const ScreenShareGuard = memo(function ScreenShareGuard({
       mediaDevices.getDisplayMedia = wrappedGetDisplayMedia;
     }
 
-    const SCREEN_SHARE_ICON = `<svg xmlns="http://www.w3.org/2000/svg" width="20" height="16" fill="none" aria-hidden="true"><path fill="currentColor" fill-rule="evenodd" d="M0 2.75A2.75 2.75 0 0 1 2.75 0h14.5A2.75 2.75 0 0 1 20 2.75v10.5A2.75 2.75 0 0 1 17.25 16H2.75A2.75 2.75 0 0 1 0 13.25zM2.75 1.5c-.69 0-1.25.56-1.25 1.25v10.5c0 .69.56 1.25 1.25 1.25h14.5c.69 0 1.25-.56 1.25-1.25V2.75c0-.69-.56-1.25-1.25-1.25z" clip-rule="evenodd"/><path fill="currentColor" fill-rule="evenodd" d="M9.47 4.22a.75.75 0 0 1 1.06 0l2.25 2.25a.75.75 0 0 1-1.06 1.06l-.97-.97v4.69a.75.75 0 0 1-1.5 0V6.56l-.97.97a.75.75 0 0 1-1.06-1.06z" clip-rule="evenodd"/></svg>`;
-
     const syncFallbackButton = () => {
       const bar = document.querySelector(".lk-control-bar");
       if (!bar) return;
@@ -165,7 +170,42 @@ const ScreenShareGuard = memo(function ScreenShareGuard({
       btn.className = "lk-button";
       btn.setAttribute("data-dspaces-screenshare-fallback", "true");
       btn.setAttribute("aria-label", "Share Screen");
-      btn.innerHTML = `${SCREEN_SHARE_ICON}<span class="dspaces-screenshare-label">Share Screen</span>`;
+
+      const svgNS = "http://www.w3.org/2000/svg";
+      const svg = document.createElementNS(svgNS, "svg");
+      svg.setAttribute("width", "20");
+      svg.setAttribute("height", "16");
+      svg.setAttribute("viewBox", "0 0 20 16");
+      svg.setAttribute("fill", "none");
+      svg.setAttribute("aria-hidden", "true");
+
+      const p1 = document.createElementNS(svgNS, "path");
+      p1.setAttribute("fill", "currentColor");
+      p1.setAttribute("fill-rule", "evenodd");
+      p1.setAttribute("clip-rule", "evenodd");
+      p1.setAttribute(
+        "d",
+        "M0 2.75A2.75 2.75 0 0 1 2.75 0h14.5A2.75 2.75 0 0 1 20 2.75v10.5A2.75 2.75 0 0 1 17.25 16H2.75A2.75 2.75 0 0 1 0 13.25zM2.75 1.5c-.69 0-1.25.56-1.25 1.25v10.5c0 .69.56 1.25 1.25 1.25h14.5c.69 0 1.25-.56 1.25-1.25V2.75c0-.69-.56-1.25-1.25-1.25z"
+      );
+
+      const p2 = document.createElementNS(svgNS, "path");
+      p2.setAttribute("fill", "currentColor");
+      p2.setAttribute("fill-rule", "evenodd");
+      p2.setAttribute("clip-rule", "evenodd");
+      p2.setAttribute(
+        "d",
+        "M9.47 4.22a.75.75 0 0 1 1.06 0l2.25 2.25a.75.75 0 0 1-1.06 1.06l-.97-.97v4.69a.75.75 0 0 1-1.5 0V6.56l-.97.97a.75.75 0 0 1-1.06-1.06z"
+      );
+
+      svg.appendChild(p1);
+      svg.appendChild(p2);
+
+      const span = document.createElement("span");
+      span.className = "dspaces-screenshare-label";
+      span.textContent = "Share Screen";
+
+      btn.appendChild(svg);
+      btn.appendChild(span);
       btn.addEventListener("click", (event) => {
         event.preventDefault();
         event.stopPropagation();
@@ -238,8 +278,10 @@ const KickedListener = memo(function KickedListener({
 });
 
 type RoomCallStageProps = {
-  token: string;
+  livekitToken: string;
+  roomAuthToken: string;
   serverUrl: string;
+  fallbackUrls: string[];
   micEnabled: boolean;
   camEnabled: boolean;
   audioDeviceId?: string;
@@ -260,11 +302,14 @@ type RoomCallStageProps = {
     mute: (identity: string) => Promise<void>;
     kick: (identity: string) => Promise<void>;
   } | null>;
+  onRoomHelpersRef: React.MutableRefObject<RoomHelpersHandle | null>;
 };
 
 const RoomCallStage = memo(function RoomCallStage({
-  token,
+  livekitToken,
+  roomAuthToken,
   serverUrl,
+  fallbackUrls,
   micEnabled,
   camEnabled,
   audioDeviceId,
@@ -282,6 +327,7 @@ const RoomCallStage = memo(function RoomCallStage({
   onPeopleChange,
   onSendReactionRef,
   onModerationRef,
+  onRoomHelpersRef,
 }: RoomCallStageProps) {
   const publishOnJoin = !isImportant || isHost;
   const audioOption = publishOnJoin
@@ -299,14 +345,22 @@ const RoomCallStage = memo(function RoomCallStage({
       : false
     : false;
 
+  const connectOptions = useMemo(() => {
+    const opts: Record<string, unknown> = { autoSubscribe: true };
+    if (fallbackUrls.length > 0) {
+      opts.fallbackUrls = fallbackUrls;
+    }
+    return opts;
+  }, [fallbackUrls]);
+
   return (
     <div className="flex-1 w-full h-full min-h-0 relative z-10 bg-transparent overflow-hidden flex flex-col">
       <LiveKitRoom
         video={videoOption}
         audio={audioOption}
-        token={token}
+        token={livekitToken}
         serverUrl={serverUrl}
-        connectOptions={isImportant ? { autoSubscribe: true } : undefined}
+        connectOptions={connectOptions as any}
         data-lk-theme="default"
         className="lk-room-container h-full w-full min-h-0 overflow-hidden flex flex-col flex-1"
         style={LIVEKIT_ROOM_STYLE}
@@ -317,12 +371,13 @@ const RoomCallStage = memo(function RoomCallStage({
         <RoomLiveBridge
           roomId={roomId}
           serverUrl={serverUrl}
-          token={token}
+          token={roomAuthToken}
           isAdmin={isAdmin}
           isImportant={isImportant}
           onPeopleChange={onPeopleChange}
           onSendReactionRef={onSendReactionRef}
           onModerationRef={onModerationRef}
+          onRoomHelpersRef={onRoomHelpersRef}
           showDynamicToast={showDynamicToast}
         />
         {isImportant ? (
@@ -330,12 +385,12 @@ const RoomCallStage = memo(function RoomCallStage({
             isHost={isHost}
             roomId={roomId}
             serverUrl={serverUrl}
-            token={token}
+            token={roomAuthToken}
             showDynamicToast={showDynamicToast}
           />
         ) : (
           <HostModeration
-            token={token}
+            token={roomAuthToken}
             roomId={roomId}
             serverUrl={serverUrl}
             isAdmin={isAdmin}
@@ -352,7 +407,7 @@ const RoomCallStage = memo(function RoomCallStage({
             isHost={isHost}
             roomId={roomId}
             serverUrl={serverUrl}
-            token={token}
+            token={roomAuthToken}
             showDynamicToast={showDynamicToast}
           />
         )}
@@ -399,8 +454,14 @@ function RoomContent() {
     if (rawUserName) setActiveUserName(rawUserName);
   }, [rawUserName]);
 
-  const [token, setToken] = useState("");
+  // dTelecom Cloud v4 connection + signed backend room auth
+  const [livekitToken, setLivekitToken] = useState("");
+  const [roomAuthToken, setRoomAuthToken] = useState("");
   const [serverUrl, setServerUrl] = useState("");
+  const [fallbackUrls, setFallbackUrls] = useState<string[]>([]);
+  const [webrtcSessionId, setWebrtcSessionId] = useState("");
+  const [roomRegion, setRoomRegion] = useState("");
+  const [tokenExpiresAt, setTokenExpiresAt] = useState("");
   const [errorMsg, setErrorMsg] = useState("");
   const [detectedImportant, setDetectedImportant] = useState(false);
   const [joinRole, setJoinRole] = useState("");
@@ -433,9 +494,12 @@ function RoomContent() {
     mute: (identity: string) => Promise<void>;
     kick: (identity: string) => Promise<void>;
   } | null>(null);
+  const roomHelpersRef = useRef<RoomHelpersHandle | null>(null);
 
-  // AI Recording & Summary state
+  // AI Recording, Live STT & OpenRouter Summary state
   const [isRecording, setIsRecording] = useState(false);
+  const [sttStatus, setSttStatus] = useState<"idle" | "connecting" | "ready" | "error">("idle");
+  const [interimCaption, setInterimCaption] = useState("");
   const [aiElapsedSecs, setAiElapsedSecs] = useState(0);
   const [transcript, setTranscript] = useState("");
   const [summary, setSummary] = useState("");
@@ -443,7 +507,7 @@ function RoomContent() {
 
   const isRecordingRef = useRef(false);
   const fullTranscriptRef = useRef("");
-  const agentAbortRef = useRef<AbortController | null>(null);
+  const sttClientRef = useRef<BrowserDtelecomSttClient | null>(null);
 
   const [aboutOpen, setAboutOpen] = useState(false);
   const [aiLanguage, setAiLanguage] = useState("Auto");
@@ -499,17 +563,23 @@ function RoomContent() {
         });
         const data = await res.json();
 
-        if (data.token && data.url) {
-          setToken(data.token);
+        if (res.ok && data.token && data.url) {
+          setLivekitToken(data.token);
+          setRoomAuthToken(data.roomAuthToken || "");
           setServerUrl(data.url);
+          setFallbackUrls(Array.isArray(data.fallbackUrls) ? data.fallbackUrls : []);
+          setWebrtcSessionId(data.sessionId || "");
+          setRoomRegion(data.region || "");
+          setTokenExpiresAt(data.expiresAt || "");
           if (data.important) setDetectedImportant(true);
           if (data.role) setJoinRole(data.role);
           setIsAdmin(data.isAdmin === true);
+          setErrorMsg("");
         } else {
-          setErrorMsg(data.error || "Failed to fetch connection token.");
+          setErrorMsg(data.error || "Failed to fetch connection token from dTelecom Cloud.");
         }
       } catch {
-        setErrorMsg("Unable to connect to the server.");
+        setErrorMsg("Unable to reach the server. Please check your internet connection.");
       }
     },
     [roomId, urlImportant]
@@ -519,6 +589,40 @@ function RoomContent() {
     if (!rawUserName) return;
     void requestRoomToken(rawUserName);
   }, [rawUserName, requestRoomToken]);
+
+  // Proactive dTelecom Cloud v4 WebRTC token extension before hard expiry
+  useEffect(() => {
+    if (!joinedCall || showPostScreen || !webrtcSessionId || !roomAuthToken || !tokenExpiresAt) {
+      return;
+    }
+    const expMs = Date.parse(tokenExpiresAt);
+    if (!Number.isFinite(expMs)) return;
+    // Extend 10 minutes before expiry (min delay 2 minutes)
+    const delayMs = Math.max(120_000, expMs - Date.now() - 10 * 60 * 1000);
+    const timer = setTimeout(async () => {
+      try {
+        const res = await fetch("/api/extend-token", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${roomAuthToken}`,
+          },
+          body: JSON.stringify({ room: roomId, sessionId: webrtcSessionId, additional: "2h" }),
+        });
+        const data = await res.json();
+        if (res.ok && data.success && data.expiresAt) {
+          setTokenExpiresAt(data.expiresAt);
+          if (Array.isArray(data.fallbackUrls) && data.fallbackUrls.length > 0) {
+            setFallbackUrls(data.fallbackUrls);
+          }
+        }
+      } catch {
+        // Best-effort renewal
+      }
+    }, delayMs);
+
+    return () => clearTimeout(timer);
+  }, [joinedCall, roomAuthToken, roomId, showPostScreen, tokenExpiresAt, webrtcSessionId]);
 
   // Live Call Clock
   useEffect(() => {
@@ -548,8 +652,9 @@ function RoomContent() {
     }
   }, [aiChatHistory]);
 
+  // Periodic avatar sync (uses signed roomAuthToken)
   useEffect(() => {
-    if (!rawUserName || !joinedCall) return;
+    if (!rawUserName || !joinedCall || !roomAuthToken) return;
 
     const db = getDb();
     const myAvatar = db.find((u: any) => u.name === activeUserName)?.avatar || "";
@@ -558,12 +663,14 @@ function RoomContent() {
       try {
         const res = await fetch("/api/sync-avatar", {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${roomAuthToken}`,
+          },
           body: JSON.stringify({
             name: activeUserName,
             avatar: isImageAvatar(myAvatar) ? myAvatar : "",
             room: roomId,
-            serverUrl,
           }),
         });
         const data = await res.json();
@@ -575,16 +682,17 @@ function RoomContent() {
       }
     };
 
-    const interval = setInterval(syncAvatars, 8000);
+    const interval = setInterval(syncAvatars, 12_000);
     void syncAvatars();
     return () => clearInterval(interval);
-  }, [rawUserName, activeUserName, roomId, serverUrl, joinedCall]);
+  }, [rawUserName, activeUserName, roomId, roomAuthToken, joinedCall]);
 
+  // Cleanup STT client on unmount
   useEffect(() => {
     return () => {
       isRecordingRef.current = false;
-      agentAbortRef.current?.abort();
-      agentAbortRef.current = null;
+      void sttClientRef.current?.stop();
+      sttClientRef.current = null;
     };
   }, []);
 
@@ -625,10 +733,21 @@ function RoomContent() {
 
   const handleClearTranscript = () => {
     setTranscript("");
+    setInterimCaption("");
     fullTranscriptRef.current = "";
     restoredTranscriptRef.current = "";
     setAiChatHistory([]);
     setSummary("");
+    if (roomAuthToken) {
+      fetch("/api/transcription-agent", {
+        method: "DELETE",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${roomAuthToken}`,
+        },
+        body: JSON.stringify({ room: roomId, clear: true }),
+      }).catch(() => {});
+    }
     showDynamicToast("Transcript & AI chat cleared.");
   };
 
@@ -639,8 +758,11 @@ function RoomContent() {
     try {
       const res = await fetch("/api/ai-native-script", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ text }),
+        headers: {
+          "Content-Type": "application/json",
+          ...(roomAuthToken ? { Authorization: `Bearer ${roomAuthToken}` } : {}),
+        },
+        body: JSON.stringify({ text, room: roomId }),
       });
       const data = await res.json();
       if (gen !== restoreGenRef.current) return restoredTranscriptRef.current || text;
@@ -649,7 +771,9 @@ function RoomContent() {
         setTranscript(data.text);
         return data.text;
       }
-    } catch {}
+    } catch {
+      // Fall back to original transcript
+    }
     return text;
   };
 
@@ -672,8 +796,9 @@ function RoomContent() {
     [applyTranscript]
   );
 
+  // Hydrate existing room transcript when joining
   useEffect(() => {
-    if (!roomId || !token || !joinedCall) return;
+    if (!roomId || !livekitToken || !joinedCall) return;
     let cancelled = false;
     (async () => {
       try {
@@ -685,144 +810,135 @@ function RoomContent() {
         } else if (body.transcript) {
           applyTranscript(body.transcript);
         }
-        if (body.agentActive) {
-          isRecordingRef.current = true;
-          setIsRecording(true);
-        }
-      } catch {}
+      } catch {
+        // Ignore initial snapshot fetch failure
+      }
     })();
     return () => {
       cancelled = true;
     };
-  }, [applyTranscript, joinedCall, roomId, token]);
-
-  useEffect(() => {
-    if (!isRecording || !roomId) return;
-    const poll = setInterval(async () => {
-      if (!isRecordingRef.current) return;
-      try {
-        const snap = await fetch(`/api/transcription-agent?room=${encodeURIComponent(roomId)}`);
-        const body = await snap.json();
-        if (Array.isArray(body.segments) && body.segments.length > 0) {
-          applyTranscript(formatGroupedTranscript(body.segments));
-        } else if (body.transcript) {
-          applyTranscript(body.transcript);
-        }
-      } catch {}
-    }, 2000);
-    return () => clearInterval(poll);
-  }, [applyTranscript, isRecording, roomId]);
+  }, [applyTranscript, joinedCall, roomId, livekitToken]);
 
   const handleStartAI = async () => {
-    if (!token) {
-      showDynamicToast("Wait for the room to connect before starting transcription.");
+    if (!roomAuthToken || !joinedCall) {
+      showDynamicToast("Join the call first before starting live transcription.");
       return;
     }
 
-    agentAbortRef.current?.abort();
-    const abort = new AbortController();
-    agentAbortRef.current = abort;
+    await sttClientRef.current?.stop();
     isRecordingRef.current = true;
     setIsRecording(true);
+    setSttStatus("connecting");
+    setInterimCaption("");
     setAiSubTab("transcript");
-    showDynamicToast("Gemini AI agent is joining to transcribe the room.");
+
+    // Mark active in durable room state
+    fetch("/api/transcription-agent", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${roomAuthToken}`,
+      },
+      body: JSON.stringify({ room: roomId, agentActive: true }),
+    }).catch(() => {});
+
+    const client = new BrowserDtelecomSttClient({
+      onStatus: (state, detail) => {
+        if (state === "ready") {
+          setSttStatus("ready");
+          showDynamicToast("Live transcription started (dTelecom Cloud STT).");
+        } else if (state === "error") {
+          setSttStatus("error");
+          isRecordingRef.current = false;
+          setIsRecording(false);
+          setInterimCaption("");
+          showDynamicToast(detail || "Live STT stream error.");
+        } else if (state === "stopped") {
+          setSttStatus("idle");
+          setInterimCaption("");
+        }
+      },
+      onPartial: (partial) => {
+        setInterimCaption(partial);
+      },
+      onFinal: (spokenText) => {
+        const cleanText = spokenText.trim();
+        if (!cleanText) return;
+        const speaker = roomHelpersRef.current?.getActiveSpeakerName() || activeUserName || "Speaker";
+        const segment: TranscriptSegment = {
+          speaker,
+          text: cleanText,
+          at: Date.now(),
+          isFinal: true,
+        };
+        applyTranscript(appendGroupedTranscript(fullTranscriptRef.current, speaker, cleanText));
+        roomHelpersRef.current?.broadcastTranscript(segment);
+
+        fetch("/api/transcription-agent", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${roomAuthToken}`,
+          },
+          body: JSON.stringify({
+            room: roomId,
+            speaker: segment.speaker,
+            text: segment.text,
+            at: segment.at,
+          }),
+        }).catch(() => {});
+      },
+    });
+
+    sttClientRef.current = client;
 
     try {
-      const res = await fetch("/api/transcription-agent", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${token}`,
-        },
-        body: JSON.stringify({ room: roomId, language: aiLanguageRef.current, serverUrl }),
-        signal: abort.signal,
+      const mediaTracks = roomHelpersRef.current?.collectAudioTracks() || [];
+      await client.start({
+        roomId,
+        roomAuthToken,
+        webrtcSessionId,
+        language: aiLanguageRef.current,
+        mediaTracks,
       });
-
-      const contentType = res.headers.get("content-type") || "";
-      if (!res.ok) {
-        const data = await res.json().catch(() => ({ error: "Failed to start transcription agent." }));
-        throw new Error(data.error || "Failed to start transcription agent.");
-      }
-
-      if (contentType.includes("text/event-stream") && res.body) {
-        const reader = res.body.getReader();
-        const decoder = new TextDecoder();
-        let buffer = "";
-        while (!abort.signal.aborted) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          buffer += decoder.decode(value, { stream: true });
-          const chunks = buffer.split("\n\n");
-          buffer = chunks.pop() || "";
-          for (const chunk of chunks) {
-            const dataLine = chunk.split("\n").find((line) => line.startsWith("data: "));
-            if (!dataLine) continue;
-            try {
-              const payload = JSON.parse(dataLine.slice(6)) as {
-                error?: string;
-                transcript?: string;
-                segments?: TranscriptSegment[];
-              };
-              if (payload.error) {
-                showDynamicToast(payload.error);
-              }
-              if (Array.isArray(payload.segments) && payload.segments.length > 0) {
-                applyTranscript(formatGroupedTranscript(payload.segments));
-              } else if (payload.transcript) {
-                applyTranscript(payload.transcript);
-              }
-            } catch {}
-          }
-        }
-      } else {
-        const data = await res.json();
-        if (Array.isArray(data.segments) && data.segments.length > 0) {
-          applyTranscript(formatGroupedTranscript(data.segments));
-        } else if (data.transcript) {
-          applyTranscript(data.transcript);
-        }
-      }
     } catch (error: unknown) {
-      if ((error as { name?: string })?.name === "AbortError") return;
       isRecordingRef.current = false;
       setIsRecording(false);
-      showDynamicToast(error instanceof Error ? error.message : "Failed to start the transcription agent.");
+      setSttStatus("error");
+      sttClientRef.current = null;
+      showDynamicToast(
+        error instanceof Error ? error.message : "Could not start dTelecom Cloud STT."
+      );
     }
   };
 
-  const handleStopAI = async () => {
-    isRecordingRef.current = false;
-    agentAbortRef.current?.abort();
-    agentAbortRef.current = null;
-    setIsRecording(false);
+  const generateSummaryFromCurrentTranscript = async () => {
+    const raw = (fullTranscriptRef.current || transcript).trim();
+    if (!raw) {
+      setSummary("❌ No speech captured yet. Start live transcription first, speak for a few seconds, then stop to summarize.");
+      setLoadingAI(false);
+      return;
+    }
+
     setLoadingAI(true);
     setSummary("");
     setAiSubTab("summary");
 
     try {
-      await fetch("/api/transcription-agent", {
-        method: "DELETE",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${token}`,
-        },
-        body: JSON.stringify({ room: roomId }),
-      });
-      const snap = await fetch(`/api/transcription-agent?room=${encodeURIComponent(roomId)}`);
-      const snapData = await snap.json();
-      if (Array.isArray(snapData.segments) && snapData.segments.length > 0) {
-        applyTranscript(formatGroupedTranscript(snapData.segments));
-      } else if (snapData.transcript) {
-        applyTranscript(snapData.transcript);
-      }
-      const raw = (fullTranscriptRef.current || transcript).trim();
       const nativeTranscript = await runNativeScriptRestore(raw);
       const finalTranscript = nativeTranscript || raw;
 
       const res = await fetch("/api/ai-summary", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ transcript: finalTranscript, language: summaryLanguage }),
+        headers: {
+          "Content-Type": "application/json",
+          ...(roomAuthToken ? { Authorization: `Bearer ${roomAuthToken}` } : {}),
+        },
+        body: JSON.stringify({
+          room: roomId,
+          transcript: finalTranscript,
+          language: summaryLanguage,
+        }),
       });
 
       const data = await res.json();
@@ -840,12 +956,58 @@ function RoomContent() {
         });
         showDynamicToast("AI summary generated & saved to Meetings!");
       } else {
-        setSummary(`❌ AI Error: ${data.error}`);
+        setSummary(`❌ AI Error: ${data.error || "Could not generate summary."}`);
       }
-    } catch (e: any) {
-      setSummary(`❌ Request Failed: ${e.message}`);
+    } catch (e: unknown) {
+      setSummary(`❌ Request Failed: ${e instanceof Error ? e.message : "Network error"}`);
+    } finally {
+      setLoadingAI(false);
     }
-    setLoadingAI(false);
+  };
+
+  const handleStopAI = async () => {
+    isRecordingRef.current = false;
+    setIsRecording(false);
+    setSttStatus("idle");
+    setInterimCaption("");
+    setLoadingAI(true);
+    setSummary("");
+    setAiSubTab("summary");
+
+    try {
+      await sttClientRef.current?.stop();
+      sttClientRef.current = null;
+
+      if (roomAuthToken) {
+        await fetch("/api/transcription-agent", {
+          method: "DELETE",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${roomAuthToken}`,
+          },
+          body: JSON.stringify({ room: roomId }),
+        }).catch(() => {});
+      }
+
+      const snap = await fetch(`/api/transcription-agent?room=${encodeURIComponent(roomId)}`).catch(() => null);
+      if (snap?.ok) {
+        const snapData = await snap.json().catch(() => ({}));
+        if (Array.isArray(snapData.segments) && snapData.segments.length > 0) {
+          const remoteGrouped = formatGroupedTranscript(snapData.segments);
+          if (remoteGrouped.length > fullTranscriptRef.current.length) {
+            applyTranscript(remoteGrouped);
+          }
+        } else if (snapData.transcript && snapData.transcript.length > fullTranscriptRef.current.length) {
+          applyTranscript(snapData.transcript);
+        }
+      }
+
+      await generateSummaryFromCurrentTranscript();
+    } catch (e: unknown) {
+      setSummary(`❌ Request Failed: ${e instanceof Error ? e.message : "Unknown error"}`);
+    } finally {
+      setLoadingAI(false);
+    }
   };
 
   const submitAiQuestion = async (queryText: string) => {
@@ -860,8 +1022,12 @@ function RoomContent() {
     try {
       const res = await fetch("/api/ai-chat", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          ...(roomAuthToken ? { Authorization: `Bearer ${roomAuthToken}` } : {}),
+        },
         body: JSON.stringify({
+          room: roomId,
           transcript: restoredTranscriptRef.current || fullTranscriptRef.current || transcript,
           question: query,
           language: aiLanguage,
@@ -874,8 +1040,11 @@ function RoomContent() {
       } else {
         setAiChatHistory((prev) => [...prev, { sender: "ai", text: `❌ Error: ${data.error}` }]);
       }
-    } catch (err: any) {
-      setAiChatHistory((prev) => [...prev, { sender: "ai", text: `❌ Request failed: ${err.message}` }]);
+    } catch (err: unknown) {
+      setAiChatHistory((prev) => [
+        ...prev,
+        { sender: "ai", text: `❌ Request failed: ${err instanceof Error ? err.message : "Network error"}` },
+      ]);
     } finally {
       setLoadingChat(false);
     }
@@ -923,8 +1092,10 @@ function RoomContent() {
 
   const handleRoomDisconnect = useCallback(() => {
     isRecordingRef.current = false;
-    agentAbortRef.current?.abort();
-    agentAbortRef.current = null;
+    setIsRecording(false);
+    setInterimCaption("");
+    void sttClientRef.current?.stop();
+    sttClientRef.current = null;
 
     const diffMs = Date.now() - callStartAt;
     const diffMins = Math.floor(diffMs / 60000);
@@ -947,7 +1118,6 @@ function RoomContent() {
     setLobbyChoices(choices);
     if (choices.displayName !== activeUserName) {
       setActiveUserName(choices.displayName);
-      // Persist updated name & refresh token for the chosen name
       try {
         const sessionId = localStorage.getItem("dspaces_active_session");
         if (sessionId) {
@@ -979,19 +1149,31 @@ function RoomContent() {
             </svg>
           </div>
           <h1 className="font-display text-2xl font-bold">Could not connect to room</h1>
-          <p className="text-sm text-slate-400">{errorMsg}</p>
-          <button type="button" onClick={() => router.push("/")} className="btn-primary w-full py-3 text-sm">
-            ← Return to Dashboard
-          </button>
+          <p className="text-sm text-slate-400 leading-relaxed">{errorMsg}</p>
+          <div className="flex gap-2.5 pt-2">
+            <button
+              type="button"
+              onClick={() => {
+                setErrorMsg("");
+                void requestRoomToken(activeUserName);
+              }}
+              className="btn-secondary flex-1 py-3 text-sm"
+            >
+              Retry
+            </button>
+            <button type="button" onClick={() => router.push("/")} className="btn-primary flex-1 py-3 text-sm">
+              ← Home
+            </button>
+          </div>
         </div>
       </div>
     );
   }
 
   // =========================================================================
-  // 2. 3-Step Token & SFU Handshake Progress State
+  // 2. Handshake Loading State
   // =========================================================================
-  if (!rawUserName || !token || !serverUrl) {
+  if (!rawUserName || !livekitToken || !serverUrl) {
     return (
       <div className="min-h-screen bg-[#07080F] text-slate-100 flex items-center justify-center p-6 relative overflow-hidden">
         <div className="voice-rings" aria-hidden="true">
@@ -1006,18 +1188,18 @@ function RoomContent() {
             </span>
             <div>
               <h1 className="font-display text-base font-bold">Preparing {roomId}</h1>
-              <p className="text-xs text-slate-400">Allocating decentralized SFU route…</p>
+              <p className="text-xs text-slate-400">Connecting to dTelecom Cloud v4…</p>
             </div>
           </div>
 
           <ol className="space-y-2.5 text-xs" role="list">
             <li className="flex items-center gap-2.5 text-emerald-400 font-medium">
               <span>✓</span>
-              <span>Identity verified ({activeUserName})</span>
+              <span>Identity ready ({activeUserName})</span>
             </li>
             <li className="flex items-center gap-2.5 text-cyan-300 font-medium">
               <span className="h-3.5 w-3.5 rounded-full border-2 border-cyan-400/30 border-t-cyan-400 motion-safe:animate-spin" />
-              <span>Negotiating dTelecom SFU token</span>
+              <span>Allocating nearest SFU + failover nodes</span>
             </li>
             <li className="flex items-center gap-2.5 text-slate-500">
               <span>○</span>
@@ -1030,7 +1212,7 @@ function RoomContent() {
   }
 
   // =========================================================================
-  // 3. Post-Meeting Recap & Quality Screen
+  // 3. Post-Meeting Recap Screen
   // =========================================================================
   if (showPostScreen) {
     return (
@@ -1058,7 +1240,6 @@ function RoomContent() {
             </p>
           </div>
 
-          {/* AI Summary Preview or Helpful Tip */}
           {summary && !summary.startsWith("❌") ? (
             <div className="rounded-2xl border border-cyan-400/30 bg-cyan-500/[0.08] p-4 space-y-2.5">
               <div className="flex items-center justify-between">
@@ -1076,12 +1257,11 @@ function RoomContent() {
             </div>
           ) : (
             <div className="rounded-2xl border border-white/[0.08] bg-[#151826] p-4 text-xs text-slate-400 leading-relaxed">
-              <strong className="text-slate-200">Tip for next time:</strong> Open{" "}
-              <span className="text-cyan-300 font-semibold">✦ AI Co-pilot</span> during your call to get automatic bilingual English + বাংলা meeting notes.
+              <strong className="text-slate-200">Tip:</strong> Open{" "}
+              <span className="text-cyan-300 font-semibold">✦ AI Co-pilot</span> during any call for live dTelecom STT transcription and bilingual English + বাংলা notes.
             </div>
           )}
 
-          {/* Call Quality Quick Rating */}
           <div className="rounded-2xl border border-white/[0.08] bg-[#151826] p-4 flex items-center justify-between gap-3">
             <span className="text-xs font-medium text-slate-300">
               {qualityRating ? "Thanks for rating call quality!" : "How was audio & video quality?"}
@@ -1121,7 +1301,7 @@ function RoomContent() {
               onClick={() => router.push("/")}
               className="btn-primary flex-1 py-3 text-sm"
             >
-              Back to Dashboard
+              Back to Home
             </button>
           </div>
         </div>
@@ -1147,7 +1327,7 @@ function RoomContent() {
   }
 
   // =========================================================================
-  // 5. LIVE CALL STUDIO (Zero Particle Canvas — Calm Focused Performance)
+  // 5. LIVE CALL STUDIO
   // =========================================================================
   const transcriptBlocks = parseTranscriptBlocks(transcript);
   const participantCount = Math.max(1, livePeople.length || 1);
@@ -1158,7 +1338,6 @@ function RoomContent() {
         isImportant ? " important-meeting" : ""
       }`}
     >
-      {/* Static Ambient Studio Vignette (Amber top tint in Spaces, subtle Violet/Cyan in Standard) */}
       <div
         aria-hidden="true"
         className={`pointer-events-none absolute inset-0 z-0 ${
@@ -1184,10 +1363,14 @@ function RoomContent() {
             </span>
           )}
 
-          {/* Live Call Timer */}
-          <span className="inline-flex items-center gap-1.5 rounded-lg border border-white/10 bg-[#151826] px-2.5 py-1 font-mono text-xs text-slate-300">
+          {/* Live Call Timer + Region */}
+          <span
+            title={roomRegion ? `dTelecom Cloud region: ${roomRegion}` : "Connected to dTelecom Cloud v4"}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-white/10 bg-[#151826] px-2.5 py-1 font-mono text-xs text-slate-300"
+          >
             <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" aria-hidden="true" />
-            {formatClock(elapsedSecs)}
+            <span>{formatClock(elapsedSecs)}</span>
+            {roomRegion && <span className="hidden lg:inline text-slate-500">· {roomRegion}</span>}
           </span>
 
           {/* Participant Counter */}
@@ -1204,7 +1387,7 @@ function RoomContent() {
             <span>👥 {participantCount}</span>
           </button>
 
-          {/* Privacy Banner: Visible whenever AI Transcription is Active */}
+          {/* Privacy Banner when AI STT is Active */}
           {isRecording && (
             <button
               type="button"
@@ -1215,7 +1398,9 @@ function RoomContent() {
               className="inline-flex items-center gap-1.5 rounded-full border border-cyan-400/40 bg-cyan-500/15 px-2.5 py-1 text-xs font-semibold text-cyan-300"
             >
               <span className="h-2 w-2 rounded-full bg-rose-400 motion-safe:animate-pulse" aria-hidden="true" />
-              <span className="hidden sm:inline">AI Transcribing</span>
+              <span className="hidden sm:inline">
+                {sttStatus === "connecting" ? "Connecting STT…" : "Live STT"}
+              </span>
               <span className="font-mono">{formatClock(aiElapsedSecs)}</span>
             </button>
           )}
@@ -1255,7 +1440,7 @@ function RoomContent() {
             )}
           </div>
 
-          {/* Copy Invite Link (Morphs to ✓ Copied!) */}
+          {/* Copy Invite Link */}
           <button
             type="button"
             onClick={copyInviteLink}
@@ -1273,7 +1458,7 @@ function RoomContent() {
             )}
           </button>
 
-          {/* Unified Side Panel Trigger: ✦ AI Co-pilot */}
+          {/* AI Co-pilot Panel Trigger */}
           <button
             type="button"
             onClick={() => setSideTab((cur) => (cur === "ai" ? null : "ai"))}
@@ -1292,8 +1477,10 @@ function RoomContent() {
       {/* Workspace Body: Video Stage + Collapsible Right Side Panel */}
       <div className="flex-1 min-h-0 flex relative overflow-hidden">
         <RoomCallStage
-          token={token}
+          livekitToken={livekitToken}
+          roomAuthToken={roomAuthToken}
           serverUrl={serverUrl}
+          fallbackUrls={fallbackUrls}
           micEnabled={lobbyChoices.micEnabled}
           camEnabled={lobbyChoices.camEnabled}
           audioDeviceId={lobbyChoices.audioDeviceId}
@@ -1311,9 +1498,10 @@ function RoomContent() {
           onPeopleChange={setLivePeople}
           onSendReactionRef={sendReactionRef}
           onModerationRef={moderationRef}
+          onRoomHelpersRef={roomHelpersRef}
         />
 
-        {/* Unified Studio Side Panel: [ ✦ AI Co-pilot | 👥 People | 💬 Chat ] */}
+        {/* Unified Studio Side Panel */}
         {sideTab && (
           <aside
             aria-label="Room side panel"
@@ -1439,14 +1627,13 @@ function RoomContent() {
                 </ul>
               </div>
             ) : (
-              /* ✦ AI CO-PILOT TAB */
+              /* ✦ AI CO-PILOT TAB (dTelecom Cloud STT + OpenRouter AI) */
               <div className="flex-1 min-h-0 flex flex-col">
-                {/* Recording Control Strip right in the Header */}
                 <div className="p-3.5 border-b border-white/[0.08] space-y-2.5 bg-[#0B0D17]">
                   <div className="flex items-center justify-between gap-2">
                     <div className="flex items-center gap-2">
                       <label htmlFor="ai-reply-lang" className="text-xs text-slate-400">
-                        Reply:
+                        Speech:
                       </label>
                       <select
                         id="ai-reply-lang"
@@ -1463,7 +1650,6 @@ function RoomContent() {
                       </select>
                     </div>
 
-                    {/* Segmented Summary Language Selector */}
                     <div
                       role="group"
                       aria-label="Summary output language"
@@ -1495,7 +1681,7 @@ function RoomContent() {
                   {!isRecording ? (
                     <button
                       type="button"
-                      onClick={handleStartAI}
+                      onClick={() => void handleStartAI()}
                       disabled={loadingAI}
                       className="btn-primary w-full py-2.5 text-xs"
                     >
@@ -1504,7 +1690,7 @@ function RoomContent() {
                   ) : (
                     <button
                       type="button"
-                      onClick={handleStopAI}
+                      onClick={() => void handleStopAI()}
                       className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-rose-500 hover:bg-rose-600 text-white font-semibold py-2.5 text-xs transition-colors shadow-lg shadow-rose-500/20"
                     >
                       <span className="h-2 w-2 rounded-full bg-white motion-safe:animate-pulse" aria-hidden="true" />
@@ -1517,7 +1703,7 @@ function RoomContent() {
                       <span className="ai-dot" />
                       <span className="ai-dot" />
                       <span className="ai-dot" />
-                      <span>Restoring script & summarizing…</span>
+                      <span>Refining transcript & summarizing via OpenRouter…</span>
                     </div>
                   )}
                 </div>
@@ -1557,7 +1743,7 @@ function RoomContent() {
                   {aiSubTab === "transcript" && (
                     <>
                       <div className="flex items-center justify-between text-xs text-slate-400">
-                        <span>Live Speech Log</span>
+                        <span>Live Speech Log · dTelecom STT</span>
                         {transcript && (
                           <button
                             type="button"
@@ -1569,9 +1755,17 @@ function RoomContent() {
                         )}
                       </div>
 
-                      {transcriptBlocks.length === 0 ? (
+                      {transcriptBlocks.length === 0 && !interimCaption ? (
                         <div className="rounded-xl border border-dashed border-white/10 bg-[#151826]/50 p-6 text-center text-xs text-slate-400 leading-relaxed">
-                          Click <strong className="text-slate-200">Start Live AI Transcription</strong> above so the Gemini server agent joins and captures everyone’s speech in real time.
+                          {isRecording ? (
+                            <>
+                              <strong className="text-cyan-300">Listening live via dTelecom Cloud STT…</strong> Speak now and real-time captions will appear here.
+                            </>
+                          ) : (
+                            <>
+                              Click <strong className="text-slate-200">Start Live AI Transcription</strong> above to stream room audio through dTelecom Cloud STT in real time.
+                            </>
+                          )}
                         </div>
                       ) : (
                         <div className="space-y-2.5">
@@ -1583,12 +1777,21 @@ function RoomContent() {
                               <span className="text-xs font-bold text-cyan-300">{b.speaker}</span>
                               <p className="text-xs text-slate-200 leading-relaxed whitespace-pre-wrap">
                                 {b.text}
-                                {isRecording && i === transcriptBlocks.length - 1 && (
-                                  <span className="inline-block w-1.5 h-3.5 ml-1 bg-cyan-400 align-middle motion-safe:animate-pulse" />
-                                )}
                               </p>
                             </div>
                           ))}
+
+                          {interimCaption && (
+                            <div className="rounded-xl border border-cyan-400/25 bg-cyan-500/[0.06] p-3 space-y-1">
+                              <span className="text-[11px] font-bold uppercase tracking-wider text-cyan-300">
+                                Listening…
+                              </span>
+                              <p className="text-xs text-slate-200 italic leading-relaxed">
+                                {interimCaption}
+                                <span className="inline-block w-1.5 h-3.5 ml-1 bg-cyan-400 align-middle motion-safe:animate-pulse" />
+                              </p>
+                            </div>
+                          )}
                         </div>
                       )}
                     </>
@@ -1628,10 +1831,21 @@ function RoomContent() {
                           )}
                         </div>
                       ) : (
-                        <div className="rounded-xl border border-dashed border-white/10 bg-[#151826]/50 p-6 text-center text-xs text-slate-400 leading-relaxed">
-                          {loadingAI
-                            ? "Generating structured summary…"
-                            : "Once you stop AI recording, your structured English / বাংলা summary will appear here and save to Meetings."}
+                        <div className="rounded-xl border border-dashed border-white/10 bg-[#151826]/50 p-6 text-center text-xs text-slate-400 leading-relaxed space-y-3">
+                          <p>
+                            {loadingAI
+                              ? "Generating structured summary via OpenRouter AI…"
+                              : "Stop live recording to generate your structured English / বাংলা meeting notes automatically."}
+                          </p>
+                          {!loadingAI && transcript && !isRecording && (
+                            <button
+                              type="button"
+                              onClick={() => void generateSummaryFromCurrentTranscript()}
+                              className="btn-primary px-4 py-2 text-xs"
+                            >
+                              Generate Summary Now
+                            </button>
+                          )}
                         </div>
                       )}
                     </>
@@ -1641,11 +1855,10 @@ function RoomContent() {
                     <div className="space-y-3">
                       {!transcript ? (
                         <div className="rounded-xl border border-dashed border-white/10 bg-[#151826]/50 p-6 text-center text-xs text-slate-400">
-                          Start AI transcription first so Gemini has conversation context to answer your questions.
+                          Start live transcription first so the AI Co-pilot has conversation context to answer your questions.
                         </div>
                       ) : (
                         <>
-                          {/* 1-Click Suggestion Chips */}
                           {aiChatHistory.length === 0 && (
                             <div className="space-y-1.5">
                               <p className="text-xs font-semibold text-slate-400">Quick prompts</p>
@@ -1674,7 +1887,7 @@ function RoomContent() {
                               }`}
                             >
                               <span className="block text-[11px] font-bold text-cyan-300 mb-1">
-                                {msg.sender === "user" ? "You" : "✦ Gemini"}
+                                {msg.sender === "user" ? "You" : "✦ AI Co-pilot"}
                               </span>
                               <p className="whitespace-pre-wrap">{msg.text}</p>
                             </div>
@@ -1694,7 +1907,7 @@ function RoomContent() {
                   )}
                 </div>
 
-                {/* Persistent Ask AI Input Footer when transcript exists */}
+                {/* Persistent Ask AI Input Footer */}
                 {transcript && (
                   <form
                     onSubmit={handleSendAiQuestion}
@@ -1710,7 +1923,7 @@ function RoomContent() {
                       onChange={(e) => setAiChatInput(e.target.value)}
                       placeholder={
                         aiLanguage === "Auto"
-                          ? "Ask Gemini about the call…"
+                          ? "Ask AI Co-pilot about this call…"
                           : `Ask in ${aiLanguage}…`
                       }
                       disabled={loadingChat}

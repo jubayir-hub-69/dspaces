@@ -1,59 +1,53 @@
 import { NextResponse } from "next/server";
-import { getRoomService, clientIpFromRequest } from "../../../lib/dtelecom";
-import { isKvConfigured } from "../../../lib/kv";
 import { createRoomState, getRoomState } from "../../../lib/room-store";
+import { checkRateLimit, getServerSession } from "../../../lib/session";
 import type { RoomMode } from "../../../lib/types";
 
 export const dynamic = "force-dynamic";
 
 export async function POST(req: Request) {
   try {
+    const session = await getServerSession();
+    if (!session) {
+      return NextResponse.json(
+        { error: "Please sign in to create a room." },
+        { status: 401 }
+      );
+    }
+
+    const limit = await checkRateLimit(`create_room_${session.uid}`, 20, 300);
+    if (!limit.allowed) {
+      return NextResponse.json(
+        { error: `Too many rooms created. Try again in ${limit.retryAfterSec}s.` },
+        { status: 429 }
+      );
+    }
+
     const body = (await req.json()) as {
       room?: string;
       identity?: string;
       mode?: string;
     };
     const roomName = (body.room || "").trim();
-    const identity = (body.identity || "").trim();
+    const displayName = (body.identity || "").trim() || "Host";
     const mode: RoomMode = body.mode === "important" ? "important" : "standard";
 
-    if (!roomName || !identity) {
-      return NextResponse.json({ error: "room and identity are required" }, { status: 400 });
-    }
-
-    if (!isKvConfigured()) {
-      return NextResponse.json(
-        { error: "Room host state requires KV_REST_API_URL and KV_REST_API_TOKEN." },
-        { status: 500 }
-      );
+    if (!roomName || !/^dSpaces-[A-Za-z0-9_-]{3,24}$/i.test(roomName)) {
+      return NextResponse.json({ error: "Invalid room code format." }, { status: 400 });
     }
 
     const existing = await getRoomState(roomName);
-    if (existing?.hostId && existing.hostId !== identity) {
+    if (existing?.hostId && existing.hostId !== session.uid) {
       return NextResponse.json(
         { error: "This room already has a host. Join it as a participant instead." },
         { status: 409 }
       );
     }
 
+    // In dTelecom Cloud v4, SFU rooms are created implicitly when the first participant joins.
     const state = existing?.hostId
       ? existing
-      : await createRoomState(roomName, identity, mode);
-
-    try {
-      const roomService = await getRoomService(undefined, clientIpFromRequest(req));
-      await roomService.createRoom({
-        name: roomName,
-        emptyTimeout: 60 * 60,
-        maxParticipants: 100,
-        metadata: JSON.stringify({
-          createdBy: state.hostId,
-          mode: state.mode,
-        }),
-      });
-    } catch {
-      // Room may already exist on the SFU; host state is still persisted in KV.
-    }
+      : await createRoomState(roomName, session.uid, mode, displayName);
 
     return NextResponse.json({
       success: true,
@@ -62,7 +56,7 @@ export async function POST(req: Request) {
       mode: state.mode,
     });
   } catch (error: unknown) {
-    const message = error instanceof Error ? error.message : "Unknown error";
+    const message = error instanceof Error ? error.message : "Could not create room.";
     return NextResponse.json({ error: message }, { status: 500 });
   }
 }

@@ -1,24 +1,10 @@
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   reactStrictMode: false,
-  experimental: {
-    serverComponentsExternalPackages: [
-      "@dtelecom/server-sdk-node",
-      "@dtelecom/agents-js",
-      "@discordjs/opus",
-      "opusscript",
-      "werift",
-      "ws",
-    ],
-  },
   typescript: {
-    // !! WARN !!
-    // Dangerously allow production builds to successfully complete even if
-    // your project has type errors (useful for third-party package errors).
-    ignoreBuildErrors: true,
+    ignoreBuildErrors: false,
   },
   eslint: {
-    // Ignore eslint errors during build
     ignoreDuringBuilds: false,
   },
   transpilePackages: [
@@ -44,7 +30,6 @@ const nextConfig = {
         http: false,
         https: false,
         zlib: false,
-        ws: false,
       };
     }
     return config;

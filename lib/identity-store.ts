@@ -1,162 +1,50 @@
+import crypto from "crypto";
+import { isKvConfigured as storageConfigured, kvGet, kvSet } from "./kv";
+import { deriveUserId } from "./session";
+import { sanitizeAvatarUrl } from "./types";
+
 const EMAIL_ERROR = "This email is already connected to another account.";
 const WALLET_ERROR = "This wallet is already used in another account.";
 
 export type IdentityType = "email" | "wallet";
 
-export function normalizeIdentity(type: IdentityType, value: string) {
-  const trimmed = (value || "").trim();
-  return type === "email" ? trimmed.toLowerCase() : trimmed;
-}
-
-export function takenError(type: IdentityType) {
-  return type === "email" ? EMAIL_ERROR : WALLET_ERROR;
-}
-
-function kvConfig() {
-  const url = process.env.KV_REST_API_URL;
-  const token = process.env.KV_REST_API_TOKEN;
-  if (!url || !token) return null;
-  return { url, token };
-}
-
-function listKey(type: IdentityType) {
-  return type === "email" ? "dspaces_used_emails" : "dspaces_used_wallets";
-}
-
-function parseKvList(result: unknown): string[] {
-  if (!result) return [];
-  if (Array.isArray(result)) return result.map((item) => String(item));
-  if (typeof result === "string") {
-    try {
-      const parsed = JSON.parse(result);
-      return Array.isArray(parsed) ? parsed.map((item) => String(item)) : [];
-    } catch {
-      return [];
-    }
-  }
-  return [];
-}
-
-async function readList(type: IdentityType): Promise<string[]> {
-  const kv = kvConfig();
-  if (!kv) return [];
-  const getRes = await fetch(`${kv.url}/get/${listKey(type)}`, {
-    headers: { Authorization: `Bearer ${kv.token}` },
-    cache: "no-store",
-  });
-  const getData = await getRes.json();
-  return parseKvList(getData.result);
-}
-
-async function writeList(type: IdentityType, list: string[]) {
-  const kv = kvConfig();
-  if (!kv) throw new Error("DB not connected");
-  await fetch(`${kv.url}/set/${listKey(type)}/${JSON.stringify(list)}`, {
-    method: "POST",
-    headers: { Authorization: `Bearer ${kv.token}` },
-  });
-}
-
-export function isKvConfigured() {
-  return !!kvConfig();
-}
-
-async function accountOwnsIdentity(type: IdentityType, normalized: string, skip: string) {
-  const account = await findAccountRecord(
-    type === "email" ? { email: normalized } : { wallet: normalized }
-  );
-  if (!account) return false;
-  if (type === "email") {
-    const accountEmail = account.email ? normalizeIdentity("email", account.email) : "";
-    return !skip || accountEmail !== skip;
-  }
-  return !skip || account.wallet !== skip;
-}
-
-export async function isIdentityUsed(type: IdentityType, value: string, except?: string | null) {
-  const normalized = normalizeIdentity(type, value);
-  if (!normalized) return false;
-  const skip = except ? normalizeIdentity(type, except) : "";
-  if (skip && normalized === skip) return false;
-  const list = await readList(type);
-  if (list.some((item) => normalizeIdentity(type, item) === normalized)) return true;
-  return accountOwnsIdentity(type, normalized, skip);
-}
-
-export async function claimIdentity(
-  type: IdentityType,
-  value: string,
-  except?: string | null
-): Promise<{ ok: boolean; error?: string; dbConnected: boolean }> {
-  const normalized = normalizeIdentity(type, value);
-  if (!normalized) {
-    return { ok: false, error: type === "email" ? "Email is required" : "Wallet is required", dbConnected: isKvConfigured() };
-  }
-  if (!isKvConfigured()) {
-    return { ok: false, error: "DB not connected", dbConnected: false };
-  }
-  const list = await readList(type);
-  const skip = except ? normalizeIdentity(type, except) : "";
-  const takenInList = list.some((item) => {
-    const itemNorm = normalizeIdentity(type, item);
-    return itemNorm === normalized && itemNorm !== skip;
-  });
-  const takenInAccounts = await accountOwnsIdentity(type, normalized, skip);
-  if (takenInList || takenInAccounts) {
-    return { ok: false, error: takenError(type), dbConnected: true };
-  }
-  if (!list.some((item) => normalizeIdentity(type, item) === normalized)) {
-    list.push(normalized);
-    await writeList(type, list);
-  }
-  return { ok: true, dbConnected: true };
-}
-
 export type AccountRecord = {
+  uid: string;
   email: string | null;
   wallet: string | null;
   primary_auth: "email" | "wallet";
   name?: string;
   avatar?: string;
+  updatedAt?: number;
 };
 
-const ACCOUNTS_KEY = "dspaces_accounts";
-
-function parseAccounts(result: unknown): AccountRecord[] {
-  if (!result) return [];
-  let parsed: unknown = result;
-  if (typeof result === "string") {
-    try {
-      parsed = JSON.parse(result);
-    } catch {
-      return [];
-    }
-  }
-  if (!Array.isArray(parsed)) return [];
-  return parsed.filter((item) => item && typeof item === "object") as AccountRecord[];
+export function normalizeIdentity(type: IdentityType, value: string): string {
+  const trimmed = (value || "").trim();
+  return type === "email" ? trimmed.toLowerCase() : trimmed;
 }
 
-async function readAccounts(): Promise<AccountRecord[]> {
-  const kv = kvConfig();
-  if (!kv) return [];
-  const getRes = await fetch(`${kv.url}/get/${ACCOUNTS_KEY}`, {
-    headers: { Authorization: `Bearer ${kv.token}` },
-    cache: "no-store",
-  });
-  const getData = await getRes.json();
-  return parseAccounts(getData.result);
+export function takenError(type: IdentityType): string {
+  return type === "email" ? EMAIL_ERROR : WALLET_ERROR;
 }
 
-async function writeAccounts(accounts: AccountRecord[]) {
-  const kv = kvConfig();
-  if (!kv) throw new Error("DB not connected");
-  await fetch(`${kv.url}/set/${ACCOUNTS_KEY}/${JSON.stringify(accounts)}`, {
-    method: "POST",
-    headers: { Authorization: `Bearer ${kv.token}` },
-  });
+export function isKvConfigured(): boolean {
+  return storageConfigured();
 }
 
-export function matchesAccount(account: AccountRecord, email?: string | null, wallet?: string | null) {
+function emailIndexKey(email: string): string {
+  const hash = crypto.createHash("sha256").update(email.trim().toLowerCase()).digest("hex");
+  return `idx_email_${hash}`;
+}
+
+function walletIndexKey(wallet: string): string {
+  return `idx_wallet_${wallet.trim()}`;
+}
+
+function accountKey(uid: string): string {
+  return `account_${uid}`;
+}
+
+export function matchesAccount(account: AccountRecord, email?: string | null, wallet?: string | null): boolean {
   const emailNorm = email ? normalizeIdentity("email", email) : "";
   const walletNorm = wallet ? normalizeIdentity("wallet", wallet) : "";
   if (emailNorm && account.email && normalizeIdentity("email", account.email) === emailNorm) return true;
@@ -166,59 +54,136 @@ export function matchesAccount(account: AccountRecord, email?: string | null, wa
 
 function serializeAccount(account: AccountRecord): AccountRecord {
   return {
+    uid: account.uid || deriveUserId({ wallet: account.wallet, email: account.email }),
     email: account.email || null,
     wallet: account.wallet || null,
     primary_auth: account.primary_auth,
     name: account.name,
-    avatar: account.avatar || "",
+    avatar: sanitizeAvatarUrl(account.avatar),
+    updatedAt: account.updatedAt,
   };
 }
 
-export async function findAccountRecord(opts: { email?: string | null; wallet?: string | null }) {
-  if (!isKvConfigured()) return null;
-  const accounts = await readAccounts();
-  const matches = accounts.filter((account) => matchesAccount(account, opts.email, opts.wallet));
-  if (!matches.length) return null;
-  const complete = matches.find((account) => account.email && account.wallet) || matches[0];
-  return serializeAccount(complete);
+async function resolveUid(opts: {
+  uid?: string | null;
+  email?: string | null;
+  wallet?: string | null;
+}): Promise<string | null> {
+  if (opts.uid) return opts.uid;
+  if (opts.wallet) {
+    const mapped = await kvGet<string>(walletIndexKey(opts.wallet));
+    if (mapped) return mapped;
+  }
+  if (opts.email) {
+    const mapped = await kvGet<string>(emailIndexKey(opts.email));
+    if (mapped) return mapped;
+  }
+  return null;
+}
+
+export async function findAccountRecord(opts: {
+  uid?: string | null;
+  email?: string | null;
+  wallet?: string | null;
+}): Promise<AccountRecord | null> {
+  const uid = await resolveUid(opts);
+  if (!uid) return null;
+  const record = await kvGet<AccountRecord>(accountKey(uid));
+  if (!record) return null;
+  return serializeAccount(record);
+}
+
+export async function isIdentityUsed(
+  type: IdentityType,
+  value: string,
+  except?: string | null
+): Promise<boolean> {
+  const normalized = normalizeIdentity(type, value);
+  if (!normalized) return false;
+  const skip = except ? normalizeIdentity(type, except) : "";
+  if (skip && normalized === skip) return false;
+
+  const ownerUid = await kvGet<string>(
+    type === "email" ? emailIndexKey(normalized) : walletIndexKey(normalized)
+  );
+  if (!ownerUid) return false;
+
+  const account = await kvGet<AccountRecord>(accountKey(ownerUid));
+  if (!account) return false;
+  if (type === "email") {
+    const accEmail = account.email ? normalizeIdentity("email", account.email) : "";
+    return !skip || accEmail !== skip;
+  }
+  return !skip || account.wallet !== skip;
+}
+
+export async function claimIdentity(
+  type: IdentityType,
+  value: string,
+  except?: string | null
+): Promise<{ ok: boolean; error?: string; dbConnected: boolean }> {
+  const normalized = normalizeIdentity(type, value);
+  if (!normalized) {
+    return {
+      ok: false,
+      error: type === "email" ? "Email is required" : "Wallet is required",
+      dbConnected: true,
+    };
+  }
+  const used = await isIdentityUsed(type, normalized, except);
+  if (used) {
+    return { ok: false, error: takenError(type), dbConnected: true };
+  }
+  return { ok: true, dbConnected: true };
 }
 
 export async function upsertAccountRecord(patch: {
+  uid?: string | null;
   email?: string | null;
   wallet?: string | null;
   primary_auth?: "email" | "wallet";
   name?: string;
   avatar?: string;
-}): Promise<AccountRecord | null> {
-  if (!isKvConfigured()) return null;
+}): Promise<AccountRecord> {
   const email = patch.email ? normalizeIdentity("email", patch.email) : "";
   const wallet = patch.wallet ? normalizeIdentity("wallet", patch.wallet) : "";
-  const accounts = await readAccounts();
-  const idx = accounts.findIndex((account) => matchesAccount(account, email || null, wallet || null));
 
-  if (idx >= 0) {
-    const current = accounts[idx];
-    const next: AccountRecord = {
-      ...current,
-      email: email || current.email,
-      wallet: wallet || current.wallet,
-      primary_auth: current.primary_auth || patch.primary_auth || (current.wallet ? "wallet" : "email"),
-      name: patch.name ?? current.name,
-      avatar: patch.avatar ?? current.avatar,
-    };
-    accounts[idx] = next;
-    await writeAccounts(accounts);
-    return serializeAccount(next);
-  }
-
-  const created: AccountRecord = {
+  const existingUid = await resolveUid({
+    uid: patch.uid,
     email: email || null,
     wallet: wallet || null,
-    primary_auth: patch.primary_auth || (email && !wallet ? "email" : "wallet"),
-    name: patch.name,
-    avatar: patch.avatar || "",
+  });
+  const existing = existingUid ? await kvGet<AccountRecord>(accountKey(existingUid)) : null;
+
+  const uid =
+    existing?.uid ||
+    patch.uid ||
+    deriveUserId({ wallet: wallet || null, email: email || null });
+
+  const nextEmail = email || existing?.email || null;
+  const nextWallet = wallet || existing?.wallet || null;
+  const nextAvatar =
+    patch.avatar !== undefined ? sanitizeAvatarUrl(patch.avatar) : sanitizeAvatarUrl(existing?.avatar);
+
+  const next: AccountRecord = {
+    uid,
+    email: nextEmail,
+    wallet: nextWallet,
+    primary_auth:
+      existing?.primary_auth ||
+      patch.primary_auth ||
+      (nextEmail && !nextWallet ? "email" : "wallet"),
+    name: patch.name !== undefined ? patch.name : existing?.name,
+    avatar: nextAvatar,
+    updatedAt: Date.now(),
   };
-  accounts.push(created);
-  await writeAccounts(accounts);
-  return serializeAccount(created);
+
+  await kvSet(accountKey(uid), next);
+  if (nextEmail) {
+    await kvSet(emailIndexKey(nextEmail), uid);
+  }
+  if (nextWallet) {
+    await kvSet(walletIndexKey(nextWallet), uid);
+  }
+  return serializeAccount(next);
 }

@@ -13,7 +13,10 @@ import { useToast } from "../../components/ToastProvider";
 import {
   checkEmailAvailable,
   checkWalletAvailable,
+  clearServerSession,
+  compressAvatarFile,
   fetchServerAccount,
+  fetchServerSessionAccount,
   getDb,
   initialFromAccount,
   isImageAvatar,
@@ -60,64 +63,80 @@ export default function ProfilePage() {
   }, [otpCooldown]);
 
   useEffect(() => {
+    let cancelled = false;
     const sessionId = localStorage.getItem("dspaces_active_session");
-    if (!sessionId) {
-      router.push("/");
-      return;
-    }
-    const db = getDb();
-    const acc = db.find((a: any) => a.email === sessionId || a.wallet === sessionId);
-    const looksLikeEmail = sessionId.includes("@");
-    const seed =
-      acc ||
-      (looksLikeEmail
-        ? { email: sessionId, wallet: null, name: sessionId.split("@")[0], avatar: "" }
-        : { email: null, wallet: sessionId, name: sessionId.substring(0, 6), avatar: "" });
 
-    const applyAccount = (next: any) => {
+    const applyAccount = (next: any, keyForHistory?: string) => {
       const primary = resolvePrimaryAuth(next);
       const nextAcc = withPrimaryAuth(next, primary);
       writePrimaryAuthFlag(primary);
       setMyAcc(nextAcc);
       setUserName(nextAcc.name);
       setAvatar(isImageAvatar(nextAcc.avatar) ? nextAcc.avatar : "");
+      const histKey =
+        keyForHistory ||
+        (primary === "wallet" && nextAcc.wallet ? nextAcc.wallet : nextAcc.email || nextAcc.wallet || "");
+      if (histKey) {
+        try {
+          const savedHistory = JSON.parse(localStorage.getItem(`dspaces_history_${histKey}`) || "[]");
+          setHistory(Array.isArray(savedHistory) ? savedHistory : []);
+        } catch {
+          setHistory([]);
+        }
+      }
     };
 
-    if (acc) {
-      const primary = resolvePrimaryAuth(acc);
-      const nextAcc = withPrimaryAuth(acc, primary);
-      if (acc.primary_auth !== primary) {
-        saveDb(db.map((a: any) => (a.email === acc.email && a.wallet === acc.wallet ? nextAcc : a)));
-      }
-      applyAccount(nextAcc);
-    } else {
-      applyAccount(seed);
+    const db = getDb();
+    const localAcc = sessionId
+      ? db.find((a: any) => a.email === sessionId || a.wallet === sessionId)
+      : null;
+
+    if (localAcc) {
+      applyAccount(localAcc, sessionId || undefined);
     }
 
-    try {
-      const savedHistory = JSON.parse(localStorage.getItem(`dspaces_history_${sessionId}`) || "[]");
-      setHistory(Array.isArray(savedHistory) ? savedHistory : []);
-    } catch {
-      setHistory([]);
-    }
-
-    let cancelled = false;
-    fetchServerAccount({
-      email: looksLikeEmail ? sessionId : seed.email,
-      wallet: looksLikeEmail ? seed.wallet : sessionId,
-    }).then((serverAcc) => {
+    (async () => {
+      const serverSessionAcc = await fetchServerSessionAccount();
       if (cancelled) return;
-      if (!serverAcc) {
-        if (!acc) router.push("/");
+      if (serverSessionAcc) {
+        const merged = mergeServerAccount(serverSessionAcc, localAcc || serverSessionAcc);
+        if (merged) {
+          const primary = resolvePrimaryAuth(merged);
+          const nextKey =
+            primary === "wallet" && merged.wallet
+              ? merged.wallet
+              : merged.email || merged.wallet || sessionId || "";
+          if (nextKey) localStorage.setItem("dspaces_active_session", nextKey);
+          applyAccount(merged, nextKey);
+          return;
+        }
+      }
+
+      if (!sessionId) {
+        router.push("/");
         return;
       }
-      const hydrated = mergeServerAccount(serverAcc, seed);
-      if (!hydrated) {
-        if (!acc) router.push("/");
-        return;
+
+      const looksLikeEmail = sessionId.includes("@");
+      const seed =
+        localAcc ||
+        (looksLikeEmail
+          ? { email: sessionId, wallet: null, name: sessionId.split("@")[0], avatar: "" }
+          : { email: null, wallet: sessionId, name: sessionId.substring(0, 6), avatar: "" });
+
+      const serverAcc = await fetchServerAccount({
+        email: looksLikeEmail ? sessionId : seed.email,
+        wallet: looksLikeEmail ? seed.wallet : sessionId,
+      });
+      if (cancelled) return;
+      if (serverAcc) {
+        const hydrated = mergeServerAccount(serverAcc, seed);
+        if (hydrated) applyAccount(hydrated, sessionId);
+      } else if (!localAcc) {
+        router.push("/");
       }
-      applyAccount(hydrated);
-    });
+    })();
+
     return () => {
       cancelled = true;
     };
@@ -253,16 +272,19 @@ export default function ProfilePage() {
     }
   };
 
-  const handleImageUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    if (file.size > 2 * 1024 * 1024) {
-      toast("Image size must be under 2MB.", "error");
+    if (file.size > 5 * 1024 * 1024) {
+      toast("Image size must be under 5MB.", "error");
       return;
     }
-    const reader = new FileReader();
-    reader.onloadend = () => setAvatar(reader.result as string);
-    reader.readAsDataURL(file);
+    try {
+      const compressed = await compressAvatarFile(file, 160);
+      setAvatar(compressed);
+    } catch {
+      toast("Could not process that image. Please try a PNG, JPG, or WebP file.", "error");
+    }
   };
 
   const saveProfile = async (e: React.FormEvent) => {
@@ -279,11 +301,22 @@ export default function ProfilePage() {
     saveDb(updatedDb);
 
     try {
-      await fetch("/api/sync-avatar", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name: cleanName, avatar: nextAvatar }),
-      });
+      await Promise.allSettled([
+        fetch("/api/sync-avatar", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ name: cleanName, avatar: nextAvatar }),
+        }),
+        fetch("/api/global-db", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            action: "UPDATE_PROFILE",
+            name: cleanName,
+            avatar: nextAvatar,
+          }),
+        }),
+      ]);
     } catch {}
 
     setAvatar(nextAvatar);
@@ -293,31 +326,49 @@ export default function ProfilePage() {
     toast("Profile saved!", "success");
   };
 
-  const handleLogout = () => {
+  const handleLogout = async () => {
+    await clearServerSession();
     localStorage.removeItem("dspaces_active_session");
     localStorage.removeItem("dspaces_primary_auth");
     if (connected) disconnect();
     router.push("/");
   };
 
-  // Dynamic earned badges instead of meaningless static "WEB3 EXPLORER"
   const badges = useMemo(() => {
     const list: Array<{ label: string; tone: string }> = [];
     if (myAcc?.wallet && myAcc?.email) {
-      list.push({ label: "Dual Identity Verified", tone: "border-emerald-400/35 bg-emerald-500/12 text-emerald-300" });
+      list.push({
+        label: "Dual Identity Verified",
+        tone: "border-emerald-500/35 bg-emerald-500/12 text-emerald-500 dark:text-emerald-300",
+      });
     } else if (myAcc?.wallet) {
-      list.push({ label: "Solana SIWS", tone: "border-violet-400/35 bg-violet-500/12 text-violet-300" });
+      list.push({
+        label: "Solana SIWS",
+        tone: "border-violet-500/35 bg-violet-500/12 text-[var(--accent-violet-text)]",
+      });
     } else {
-      list.push({ label: "Email Verified", tone: "border-cyan-400/35 bg-cyan-500/12 text-cyan-300" });
+      list.push({
+        label: "Email Verified",
+        tone: "border-cyan-500/35 bg-cyan-500/12 text-[var(--accent-cyan-text)]",
+      });
     }
     if (history.some((m) => m.role === "HOST")) {
-      list.push({ label: "👑 Room Host", tone: "border-amber-400/35 bg-amber-500/12 text-amber-300" });
+      list.push({
+        label: "👑 Room Host",
+        tone: "border-amber-500/35 bg-amber-500/12 text-[var(--accent-amber-text)]",
+      });
     }
     if (history.some((m) => !!m.summary?.trim())) {
-      list.push({ label: "✦ AI Power User", tone: "border-cyan-400/35 bg-cyan-500/12 text-cyan-300" });
+      list.push({
+        label: "✦ AI Power User",
+        tone: "border-cyan-500/35 bg-cyan-500/12 text-[var(--accent-cyan-text)]",
+      });
     }
     if (history.length >= 10) {
-      list.push({ label: "10+ Sessions", tone: "border-fuchsia-400/35 bg-fuchsia-500/12 text-fuchsia-300" });
+      list.push({
+        label: "10+ Sessions",
+        tone: "border-fuchsia-500/35 bg-fuchsia-500/12 text-fuchsia-600 dark:text-fuchsia-300",
+      });
     }
     return list;
   }, [history, myAcc?.email, myAcc?.wallet]);
@@ -330,9 +381,9 @@ export default function ProfilePage() {
       <AppShell
         active="settings"
         title="Profile & Settings"
-        subtitle="Manage your display profile, linked Web3/email identities, and interface preferences."
+        subtitle="Manage your display name, avatar, linked identities, and theme."
         account={myAcc}
-        onLogout={handleLogout}
+        onLogout={() => void handleLogout()}
       >
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 animate-enter">
           {/* Left Column: Identity & Avatar Form */}
@@ -362,22 +413,23 @@ export default function ProfilePage() {
                   type="file"
                   accept="image/*"
                   className="visually-hidden"
-                  onChange={handleImageUpload}
+                  onChange={(e) => void handleImageUpload(e)}
                 />
                 {avatar && (
                   <button
                     type="button"
                     onClick={() => setAvatar("")}
-                    className="rounded-lg px-2.5 py-1.5 text-xs font-medium text-[var(--text-muted)] hover:text-rose-400 transition-colors"
+                    className="rounded-lg px-2.5 py-1.5 text-xs font-medium text-[var(--text-muted)] hover:text-rose-500 transition-colors"
                   >
                     Remove
                   </button>
                 )}
               </div>
-              <p className="mt-1.5 text-xs text-[var(--text-subtle)]">PNG or JPG up to 2MB · Syncs to live rooms</p>
+              <p className="mt-1.5 text-xs text-[var(--text-subtle)]">
+                Auto-optimized to 160×160 WebP · Syncs to live rooms
+              </p>
             </div>
 
-            {/* Dynamic Badges */}
             <div className="flex flex-wrap items-center justify-center gap-1.5">
               {badges.map((b) => (
                 <span
@@ -400,7 +452,7 @@ export default function ProfilePage() {
                 required
                 value={userName}
                 onChange={(e) => setUserName(e.target.value)}
-                className="w-full h-11 rounded-xl border border-[var(--border-line)] bg-[var(--surface-2)] px-4 text-sm font-semibold outline-none focus:border-cyan-400 transition-colors"
+                className="w-full h-11 rounded-xl border border-[var(--border-line)] bg-[var(--surface-2)] px-4 text-sm font-semibold outline-none focus:border-cyan-500 transition-colors"
               />
             </div>
 
@@ -414,20 +466,19 @@ export default function ProfilePage() {
 
           {/* Right Column: Linked Identities + Preferences + History Shortcut */}
           <div className="lg:col-span-7 space-y-6">
-            {/* Linked Identities */}
             <section className="dspaces-surface rounded-2xl p-6 space-y-4">
               <div>
                 <h2 className="font-display text-lg font-bold">Linked Identities</h2>
                 <p className="text-xs sm:text-sm text-[var(--text-muted)]">
-                  Link both a Solana wallet and an email so you can sign in from any device and keep one unified profile.
+                  Link both a Solana wallet and an email so you can sign in from any device with one unified account.
                 </p>
               </div>
 
-              {/* Symmetrical Row 1: Email */}
+              {/* Row 1: Email */}
               <div className="rounded-xl border border-[var(--border-line)] bg-[var(--surface-2)] overflow-hidden">
                 <div className="p-4 flex items-center justify-between gap-3">
                   <div className="flex items-center gap-3 min-w-0">
-                    <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-cyan-500/12 border border-cyan-400/25 text-cyan-400">
+                    <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-cyan-500/12 border border-cyan-500/25 text-[var(--accent-cyan-text)]">
                       <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
                         <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M3 8l7.89 5.26a2 2 0 002.22 0L21 8M5 19h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z" />
                       </svg>
@@ -443,7 +494,7 @@ export default function ProfilePage() {
                   </div>
 
                   {myAcc.email ? (
-                    <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-400/35 bg-emerald-500/12 px-3 py-1 text-xs font-semibold text-emerald-400 shrink-0">
+                    <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/35 bg-emerald-500/12 px-3 py-1 text-xs font-semibold text-emerald-500 dark:text-emerald-400 shrink-0">
                       ✓ Linked
                     </span>
                   ) : (
@@ -473,7 +524,7 @@ export default function ProfilePage() {
                             placeholder="you@domain.com"
                             value={linkEmailInput}
                             onChange={(e) => setLinkEmailInput(e.target.value)}
-                            className="flex-1 h-10 rounded-xl border border-[var(--border-line)] bg-[var(--surface-2)] px-3.5 text-sm outline-none focus:border-cyan-400"
+                            className="flex-1 h-10 rounded-xl border border-[var(--border-line)] bg-[var(--surface-2)] px-3.5 text-sm outline-none focus:border-cyan-500"
                           />
                           <button
                             type="submit"
@@ -501,7 +552,7 @@ export default function ProfilePage() {
                             placeholder="000000"
                             value={linkOtpInput}
                             onChange={(e) => setLinkOtpInput(e.target.value.replace(/\D/g, "").slice(0, 6))}
-                            className="flex-1 h-10 rounded-xl border border-[var(--border-line)] bg-[var(--surface-2)] px-3.5 text-center font-mono text-base font-bold tracking-[0.3em] outline-none focus:border-cyan-400"
+                            className="flex-1 h-10 rounded-xl border border-[var(--border-line)] bg-[var(--surface-2)] px-3.5 text-center font-mono text-base font-bold tracking-[0.3em] outline-none focus:border-cyan-500"
                           />
                           <button type="submit" disabled={loading} className="btn-primary h-10 px-4 text-xs shrink-0">
                             {loading ? "Verifying…" : "Verify & Link"}
@@ -513,10 +564,10 @@ export default function ProfilePage() {
                 )}
               </div>
 
-              {/* Symmetrical Row 2: Solana Wallet */}
+              {/* Row 2: Solana Wallet */}
               <div className="rounded-xl border border-[var(--border-line)] bg-[var(--surface-2)] p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div className="flex items-center gap-3 min-w-0">
-                  <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#7c5cff]/15 border border-[#7c5cff]/30 text-[#a78bfa]">
+                  <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#7c5cff]/15 border border-[#7c5cff]/30 text-[var(--accent-violet-text)]">
                     <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
                       <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M13 10V3L4 14h7v7l9-11h-7z" />
                     </svg>
@@ -546,7 +597,7 @@ export default function ProfilePage() {
                     >
                       Copy
                     </button>
-                    <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-400/35 bg-emerald-500/12 px-3 py-1 text-xs font-semibold text-emerald-400">
+                    <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/35 bg-emerald-500/12 px-3 py-1 text-xs font-semibold text-emerald-500 dark:text-emerald-400">
                       ✓ Linked
                     </span>
                   </div>
@@ -566,7 +617,7 @@ export default function ProfilePage() {
               </div>
             </section>
 
-            {/* Appearance & Motion Preferences */}
+            {/* Appearance & Accessibility */}
             <section className="dspaces-surface rounded-2xl p-6 space-y-4">
               <h2 className="font-display text-lg font-bold">Appearance & Accessibility</h2>
 
@@ -599,7 +650,7 @@ export default function ProfilePage() {
                 <div>
                   <p className="text-sm font-semibold">Ambient background motion</p>
                   <p className="text-xs text-[var(--text-muted)]">
-                    Pause decorative mesh & aurora animations across landing and dashboard pages.
+                    Pause decorative mesh & aurora animations on the landing page.
                   </p>
                 </div>
                 <button
@@ -612,10 +663,10 @@ export default function ProfilePage() {
               </div>
             </section>
 
-            {/* Meeting History Shortcut Card */}
+            {/* Meeting History Shortcut */}
             <section className="dspaces-surface rounded-2xl p-5 flex items-center justify-between gap-4">
               <div>
-                <h2 className="font-display text-base font-bold">Meeting History & AI Reports</h2>
+                <h2 className="font-display text-base font-bold">Meetings & AI Reports</h2>
                 <p className="text-xs text-[var(--text-muted)]">
                   You have {history.length} saved {history.length === 1 ? "session" : "sessions"} on this device.
                 </p>

@@ -67,6 +67,11 @@ export function PreJoinLobby({
     setMicLevel(0);
   }, []);
 
+  const audioDeviceIdRef = useRef(audioDeviceId);
+  const videoDeviceIdRef = useRef(videoDeviceId);
+  audioDeviceIdRef.current = audioDeviceId;
+  videoDeviceIdRef.current = videoDeviceId;
+
   const refreshDevices = useCallback(async () => {
     if (typeof navigator === "undefined" || !navigator.mediaDevices?.enumerateDevices) return;
     try {
@@ -75,12 +80,12 @@ export function PreJoinLobby({
       const cams = list.filter((d) => d.kind === "videoinput");
       setAudioDevices(mics);
       setVideoDevices(cams);
-      if (!audioDeviceId && mics[0]?.deviceId) setAudioDeviceId(mics[0].deviceId);
-      if (!videoDeviceId && cams[0]?.deviceId) setVideoDeviceId(cams[0].deviceId);
+      if (!audioDeviceIdRef.current && mics[0]?.deviceId) setAudioDeviceId(mics[0].deviceId);
+      if (!videoDeviceIdRef.current && cams[0]?.deviceId) setVideoDeviceId(cams[0].deviceId);
     } catch {
       // Ignore enumeration errors
     }
-  }, [audioDeviceId, videoDeviceId]);
+  }, []);
 
   useEffect(() => {
     void refreshDevices();
@@ -474,7 +479,7 @@ export function PreJoinLobby({
 
             <p className="text-center text-xs text-slate-500 flex items-center justify-center gap-1.5">
               <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" aria-hidden="true" />
-              <span>Encrypted WebRTC via dTelecom SFU</span>
+              <span>Encrypted WebRTC via dTelecom Cloud SFU</span>
             </p>
           </div>
         </form>

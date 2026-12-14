@@ -1,5 +1,11 @@
+import type { ParticipantPermission } from "@dtelecom/server-sdk-js";
 import { NextResponse } from "next/server";
-import { bearerToken, clientIpFromRequest, getRoomService, verifyRoomParticipant } from "../../../lib/dtelecom";
+import {
+  bearerToken,
+  formatDtelecomError,
+  getRoomService,
+  verifyRoomParticipant,
+} from "../../../lib/dtelecom";
 import {
   addCoHost,
   allowSpeaker,
@@ -7,9 +13,9 @@ import {
   removeCoHost,
   revokeSpeaker,
   serializeImportantMeta,
+  type ImportantMeta,
 } from "../../../lib/important-meetings";
-import { getRoomState, isRoomCoHost, isRoomHost } from "../../../lib/room-store";
-import type { ImportantMeta } from "../../../lib/important-meetings";
+import { getRoomState, getUserAvatar, isRoomCoHost, isRoomHost } from "../../../lib/room-store";
 
 export const dynamic = "force-dynamic";
 
@@ -20,18 +26,18 @@ export async function POST(req: Request) {
     const body = (await req.json()) as {
       room?: string;
       identity?: string;
-      serverUrl?: string;
+      name?: string;
       action?: Action;
       canPublish?: boolean;
     };
-    const roomName = body.room;
-    const identity = body.identity;
+    const roomName = (body.room || "").trim();
+    const identity = (body.identity || "").trim();
     const token = bearerToken(req);
     const action: Action = body.action || (body.canPublish === false ? "demote" : "allow");
 
     if (!roomName || !identity || !token) {
       return NextResponse.json(
-        { success: false, error: "Missing room, identity, or access token." },
+        { success: false, error: "Missing room, identity, or authorization token." },
         { status: 400 }
       );
     }
@@ -49,7 +55,7 @@ export async function POST(req: Request) {
 
     if (targetIsSupremeHost) {
       return NextResponse.json(
-        { success: false, error: "The Supreme Host cannot be managed." },
+        { success: false, error: "The host cannot be demoted." },
         { status: 403 }
       );
     }
@@ -63,67 +69,56 @@ export async function POST(req: Request) {
 
     if (action === "make-cohost" && !actorIsSupremeHost) {
       return NextResponse.json(
-        { success: false, error: "Only the Supreme Host can appoint a co-host." },
+        { success: false, error: "Only the host can appoint a co-host." },
         { status: 403 }
       );
     }
 
     if (targetIsCoHost && action !== "make-cohost" && !actorIsSupremeHost) {
       return NextResponse.json(
-        { success: false, error: "Only the Supreme Host can manage a co-host." },
+        { success: false, error: "Only the host can manage a co-host." },
         { status: 403 }
       );
     }
 
     let nextPublish = true;
-    let nextMeta: ImportantMeta = { role: "speaker", isCoHost: false };
+    let nextMeta: ImportantMeta = { role: "speaker", isCoHost: false, userId: identity };
 
     if (action === "allow") {
       await allowSpeaker(roomName, identity);
       nextPublish = true;
       nextMeta = targetIsCoHost
-        ? { role: "cohost", isCoHost: true }
-        : { role: "speaker", isCoHost: false };
+        ? { role: "cohost", isCoHost: true, userId: identity }
+        : { role: "speaker", isCoHost: false, userId: identity };
     } else if (action === "demote") {
       await removeCoHost(roomName, identity);
       await revokeSpeaker(roomName, identity);
       nextPublish = false;
-      nextMeta = { role: "listener", isCoHost: false };
+      nextMeta = { role: "listener", isCoHost: false, userId: identity };
     } else if (action === "make-cohost") {
       await addCoHost(roomName, identity);
       nextPublish = true;
-      nextMeta = { role: "cohost", isCoHost: true };
+      nextMeta = { role: "cohost", isCoHost: true, userId: identity };
     }
 
-    const roomService = await getRoomService(body.serverUrl, clientIpFromRequest(req));
-
-    let metadata = serializeImportantMeta(nextMeta);
-    let name = "";
-    let existingPerm:
-      | {
-          canSubscribe?: boolean;
-          canPublishData?: boolean;
-          canPublishSources?: number[];
-          hidden?: boolean;
-          recorder?: boolean;
-          canUpdateMetadata?: boolean;
-        }
-      | undefined;
-    let avatar = "";
+    const roomService = getRoomService();
+    const fallbackAvatar = state?.avatars?.[identity] || (await getUserAvatar(identity)) || "";
+    let metadata = serializeImportantMeta({ ...nextMeta, avatar: fallbackAvatar });
+    let participantName = (body.name || "").trim();
+    let existingPerm: ParticipantPermission | undefined;
 
     try {
       const participant = await roomService.getParticipant(roomName, identity);
       const existing = parseImportantMeta(participant.metadata);
-      avatar = existing.avatar || "";
       metadata = serializeImportantMeta({
         ...existing,
         ...nextMeta,
-        avatar,
+        avatar: existing.avatar || fallbackAvatar,
       });
-      name = participant.name || identity;
+      participantName = participant.name || participantName;
       existingPerm = participant.permission;
     } catch {
-      // Still attempt the permission update if lookup fails (local-only read).
+      // Cross-node reads may 404; write updateParticipant broadcasts across all SFU nodes.
     }
 
     await roomService.updateParticipant(
@@ -131,6 +126,7 @@ export async function POST(req: Request) {
       identity,
       metadata,
       {
+        ...(existingPerm || {}),
         canSubscribe: existingPerm?.canSubscribe ?? true,
         canPublish: nextPublish,
         canPublishData: existingPerm?.canPublishData ?? true,
@@ -138,13 +134,13 @@ export async function POST(req: Request) {
         hidden: existingPerm?.hidden ?? false,
         recorder: existingPerm?.recorder ?? false,
         canUpdateMetadata: existingPerm?.canUpdateMetadata ?? false,
-      },
-      name
+      } as ParticipantPermission,
+      participantName || undefined
     );
 
     return NextResponse.json({ success: true, role: nextMeta.role, canPublish: nextPublish });
   } catch (error: unknown) {
-    const message = error instanceof Error ? error.message : "Unknown error";
-    return NextResponse.json({ success: false, error: message }, { status: 500 });
+    const { message, status } = formatDtelecomError(error);
+    return NextResponse.json({ success: false, error: message }, { status });
   }
 }

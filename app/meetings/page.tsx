@@ -7,11 +7,12 @@ import { useWallet } from "@solana/wallet-adapter-react";
 import { AppShell } from "../../components/AppShell";
 import { useToast } from "../../components/ToastProvider";
 import {
+  clearServerSession,
   fetchServerAccount,
+  fetchServerSessionAccount,
   getDb,
   mergeServerAccount,
   resolvePrimaryAuth,
-  saveDb,
   withPrimaryAuth,
   writePrimaryAuthFlag,
 } from "../../lib/account";
@@ -38,47 +39,88 @@ function MeetingsContent() {
   }, [searchParams]);
 
   useEffect(() => {
+    let cancelled = false;
     const sessionId = localStorage.getItem("dspaces_active_session");
-    if (!sessionId) {
-      router.push("/");
-      return;
-    }
+
+    const loadHist = (key: string) => {
+      try {
+        const saved = JSON.parse(localStorage.getItem(`dspaces_history_${key}`) || "[]");
+        setHistory(Array.isArray(saved) ? saved : []);
+      } catch {
+        setHistory([]);
+      }
+      setHydrated(true);
+    };
+
     const db = getDb();
-    const acc = db.find((a: any) => a.email === sessionId || a.wallet === sessionId);
-    const looksLikeEmail = sessionId.includes("@");
-    const seed =
-      acc ||
-      (looksLikeEmail
-        ? { email: sessionId, wallet: null, name: sessionId.split("@")[0], avatar: "" }
-        : { email: null, wallet: sessionId, name: sessionId.substring(0, 6), avatar: "" });
+    const localAcc = sessionId
+      ? db.find((a: any) => a.email === sessionId || a.wallet === sessionId)
+      : null;
 
-    const primary = resolvePrimaryAuth(seed);
-    const nextAcc = withPrimaryAuth(seed, primary);
-    writePrimaryAuthFlag(primary);
-    if (acc && acc.primary_auth !== primary) {
-      saveDb(db.map((a: any) => (a.email === acc.email && a.wallet === acc.wallet ? nextAcc : a)));
+    if (localAcc && sessionId) {
+      const primary = resolvePrimaryAuth(localAcc);
+      writePrimaryAuthFlag(primary);
+      setMyAcc(withPrimaryAuth(localAcc, primary));
+      loadHist(sessionId);
     }
-    setMyAcc(nextAcc);
 
-    try {
-      const saved = JSON.parse(localStorage.getItem(`dspaces_history_${sessionId}`) || "[]");
-      setHistory(Array.isArray(saved) ? saved : []);
-    } catch {
-      setHistory([]);
-    }
-    setHydrated(true);
+    (async () => {
+      const serverSessionAcc = await fetchServerSessionAccount();
+      if (cancelled) return;
+      if (serverSessionAcc) {
+        const merged = mergeServerAccount(serverSessionAcc, localAcc || serverSessionAcc);
+        if (merged) {
+          const primary = resolvePrimaryAuth(merged);
+          const nextKey =
+            primary === "wallet" && merged.wallet
+              ? merged.wallet
+              : merged.email || merged.wallet || sessionId || "";
+          if (nextKey) {
+            localStorage.setItem("dspaces_active_session", nextKey);
+            loadHist(nextKey);
+          }
+          setMyAcc(merged);
+          return;
+        }
+      }
 
-    fetchServerAccount({
-      email: looksLikeEmail ? sessionId : seed.email,
-      wallet: looksLikeEmail ? seed.wallet : sessionId,
-    }).then((serverAcc) => {
-      if (!serverAcc) return;
-      const merged = mergeServerAccount(serverAcc, seed);
-      if (merged) setMyAcc(merged);
-    });
+      if (!sessionId) {
+        router.push("/");
+        return;
+      }
+
+      const looksLikeEmail = sessionId.includes("@");
+      const seed =
+        localAcc ||
+        (looksLikeEmail
+          ? { email: sessionId, wallet: null, name: sessionId.split("@")[0], avatar: "" }
+          : { email: null, wallet: sessionId, name: sessionId.substring(0, 6), avatar: "" });
+
+      if (!localAcc) {
+        const primary = resolvePrimaryAuth(seed);
+        writePrimaryAuthFlag(primary);
+        setMyAcc(withPrimaryAuth(seed, primary));
+        loadHist(sessionId);
+      }
+
+      const serverAcc = await fetchServerAccount({
+        email: looksLikeEmail ? sessionId : seed.email,
+        wallet: looksLikeEmail ? seed.wallet : sessionId,
+      });
+      if (cancelled) return;
+      if (serverAcc) {
+        const merged = mergeServerAccount(serverAcc, seed);
+        if (merged) setMyAcc(merged);
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
   }, [router]);
 
-  const handleLogout = () => {
+  const handleLogout = async () => {
+    await clearServerSession();
     localStorage.removeItem("dspaces_active_session");
     localStorage.removeItem("dspaces_primary_auth");
     if (connected) disconnect();
@@ -125,10 +167,10 @@ function MeetingsContent() {
       <div className="bg-aurora bg-aurora-static bg-aurora-subtle" />
       <AppShell
         active={filter === "ai" ? "reports" : "meetings"}
-        title={filter === "ai" ? "AI Meeting Reports" : "Meetings & History"}
-        subtitle="Search past calls, reopen bilingual Gemini recaps, or jump back into any room."
+        title={filter === "ai" ? "AI Meeting Reports" : "Meetings & Notes"}
+        subtitle="Search past calls, open bilingual AI recaps, or rejoin any room."
         account={myAcc}
-        onLogout={handleLogout}
+        onLogout={() => void handleLogout()}
       >
         <div className="space-y-6 animate-enter">
           {/* Search & Filter Toolbar */}
@@ -181,7 +223,6 @@ function MeetingsContent() {
             </div>
           </div>
 
-          {/* Skeleton / Empty / Grouped List */}
           {!hydrated ? (
             <div className="space-y-3" aria-hidden="true">
               {[1, 2, 3].map((k) => (
@@ -190,7 +231,7 @@ function MeetingsContent() {
             </div>
           ) : groupedByDate.length === 0 ? (
             <div className="dspaces-surface rounded-2xl py-16 px-6 text-center">
-              <div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-2xl border border-[var(--border-line)] bg-[var(--surface-2)] text-cyan-400">
+              <div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-2xl border border-[var(--border-line)] bg-[var(--surface-2)] text-[var(--accent-cyan-text)]">
                 <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
                   <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.9" d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z" />
                 </svg>
@@ -200,13 +241,13 @@ function MeetingsContent() {
               </h2>
               <p className="mt-1.5 text-sm text-[var(--text-muted)] max-w-md mx-auto">
                 {history.length === 0
-                  ? "Rooms you host or join will appear here automatically along with any Gemini AI summaries."
+                  ? "Rooms you host or join appear here automatically along with any AI transcripts and summaries."
                   : "Try clearing your search query or switching to the All filter."}
               </p>
               <div className="mt-5">
                 {history.length === 0 ? (
                   <Link href="/" className="btn-primary px-5 py-2.5 text-sm">
-                    Go to Dashboard →
+                    Go to Home →
                   </Link>
                 ) : (
                   <button
@@ -253,10 +294,10 @@ function MeetingsContent() {
                                 {m.id}
                               </span>
                               <span className="text-xs font-medium text-[var(--text-muted)]">
-                                {m.role === "HOST" ? "👑 Host" : "Participant"}
+                                {m.role === "HOST" ? "👑 Host" : "Member"}
                               </span>
                               {isSpaces && (
-                                <span className="rounded-md bg-amber-500/15 border border-amber-400/30 px-2 py-0.5 text-xs font-semibold text-amber-300">
+                                <span className="rounded-md bg-amber-500/15 border border-amber-500/30 px-2 py-0.5 text-xs font-semibold text-[var(--accent-amber-text)]">
                                   Spaces
                                 </span>
                               )}
@@ -267,7 +308,10 @@ function MeetingsContent() {
                               <span>·</span>
                               <span>⏱ {m.duration || "—"}</span>
                               <span>·</span>
-                              <span>👥 {m.participants ?? 1} {(m.participants ?? 1) === 1 ? "participant" : "participants"}</span>
+                              <span>
+                                👥 {m.participants ?? 1}{" "}
+                                {(m.participants ?? 1) === 1 ? "participant" : "participants"}
+                              </span>
                             </p>
                           </div>
 
@@ -275,7 +319,7 @@ function MeetingsContent() {
                             {hasReport ? (
                               <Link
                                 href={`/meetings/${encodeURIComponent(m.historyId)}`}
-                                className="inline-flex items-center gap-1.5 rounded-xl border border-cyan-400/35 bg-cyan-500/12 px-4 py-2 text-xs font-semibold text-cyan-300 hover:bg-cyan-500/20 transition-colors"
+                                className="inline-flex items-center gap-1.5 rounded-xl border border-cyan-500/35 bg-cyan-500/12 px-4 py-2 text-xs font-semibold text-[var(--accent-cyan-text)] hover:bg-cyan-500/20 transition-colors"
                               >
                                 <span>View report ✦</span>
                               </Link>

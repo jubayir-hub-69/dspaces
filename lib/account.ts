@@ -10,7 +10,11 @@ export function getDb(): any[] {
 }
 
 export function saveDb(db: any[]) {
-  localStorage.setItem("dspaces_db", JSON.stringify(db));
+  try {
+    localStorage.setItem("dspaces_db", JSON.stringify(db));
+  } catch {
+    // Ignore storage quota errors
+  }
 }
 
 export function normalizeEmail(email: string) {
@@ -19,14 +23,62 @@ export function normalizeEmail(email: string) {
 
 export function isSameAccount(a: any, b: any) {
   if (!a || !b) return false;
+  if (a.uid && b.uid && a.uid === b.uid) return true;
   if (a.email && b.email && normalizeEmail(a.email) === normalizeEmail(b.email)) return true;
   if (a.wallet && b.wallet && a.wallet === b.wallet) return true;
   return false;
 }
 
 export function isImageAvatar(avatar?: string | null) {
-  if (!avatar) return false;
-  return avatar.startsWith("data:image") || avatar.startsWith("http://") || avatar.startsWith("https://");
+  if (!avatar || typeof avatar !== "string") return false;
+  const trimmed = avatar.trim();
+  if (/["'<>\\\s]/.test(trimmed)) return false;
+  return (
+    /^data:image\/(?:png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=]+$/i.test(trimmed) ||
+    trimmed.startsWith("https://") ||
+    trimmed.startsWith("http://")
+  );
+}
+
+/**
+ * Resize and compress user avatar to a compact 160x160 WebP/JPEG data URL (~8–15KB)
+ * so avatars never bloat localStorage, LiveKit metadata, or backend storage.
+ */
+export async function compressAvatarFile(file: File, size = 160): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error("Could not read image file."));
+    reader.onload = () => {
+      const img = new Image();
+      img.onerror = () => reject(new Error("Invalid image file."));
+      img.onload = () => {
+        const canvas = document.createElement("canvas");
+        canvas.width = size;
+        canvas.height = size;
+        const ctx = canvas.getContext("2d");
+        if (!ctx) {
+          resolve(String(reader.result || ""));
+          return;
+        }
+        const minSide = Math.min(img.width, img.height);
+        const sx = (img.width - minSide) / 2;
+        const sy = (img.height - minSide) / 2;
+        ctx.drawImage(img, sx, sy, minSide, minSide, 0, 0, size, size);
+        try {
+          const webp = canvas.toDataURL("image/webp", 0.82);
+          if (webp.startsWith("data:image/webp")) {
+            resolve(webp);
+            return;
+          }
+        } catch {
+          // Fallback to JPEG below
+        }
+        resolve(canvas.toDataURL("image/jpeg", 0.82));
+      };
+      img.src = String(reader.result || "");
+    };
+    reader.readAsDataURL(file);
+  });
 }
 
 export function initialFromAccount(name?: string, email?: string, wallet?: string) {
@@ -90,7 +142,10 @@ export function walletTakenByOther(wallet: string, current?: any) {
   return getDb().some((a: any) => a.wallet && a.wallet === wallet && !isSameAccount(a, current));
 }
 
-export async function checkEmailAvailable(email: string, current?: any): Promise<{ ok: boolean; error?: string }> {
+export async function checkEmailAvailable(
+  email: string,
+  current?: any
+): Promise<{ ok: boolean; error?: string }> {
   const normalized = normalizeEmail(email);
   if (!normalized) return { ok: false, error: "Please enter a valid email address." };
   if (emailTakenByOther(normalized, current)) {
@@ -108,20 +163,20 @@ export async function checkEmailAvailable(email: string, current?: any): Promise
         currentWallet: current?.wallet || null,
       }),
     });
-    const data = await res.json();
+    const data = await readJsonSafe(res);
     if (data.isUsed) {
       return { ok: false, error: data.error || "This email is already connected to another account." };
     }
-    if (!data.success && data.error === "DB not connected") {
-      return { ok: true };
-    }
   } catch {
-    // Fall back to the local DB check above if the global store is unreachable.
+    // Fall back to local check if offline
   }
   return { ok: true };
 }
 
-export async function checkWalletAvailable(wallet: string, current?: any): Promise<{ ok: boolean; error?: string }> {
+export async function checkWalletAvailable(
+  wallet: string,
+  current?: any
+): Promise<{ ok: boolean; error?: string }> {
   if (!wallet) return { ok: false, error: "Missing wallet address." };
   if (walletTakenByOther(wallet, current)) {
     return { ok: false, error: "This wallet is already used in another account." };
@@ -138,15 +193,12 @@ export async function checkWalletAvailable(wallet: string, current?: any): Promi
         currentWallet: current?.wallet || null,
       }),
     });
-    const data = await res.json();
+    const data = await readJsonSafe(res);
     if (data.isUsed) {
       return { ok: false, error: data.error || "This wallet is already used in another account." };
     }
-    if (!data.success && data.error === "DB not connected") {
-      return { ok: true };
-    }
   } catch {
-    // Fall back to the local DB check above if the global store is unreachable.
+    // Fall back to local check if offline
   }
   return { ok: true };
 }
@@ -172,12 +224,14 @@ export async function linkIdentityOnServer(
       body: JSON.stringify(payload),
     });
     const data = await readJsonSafe(res);
-    if (!data.success) {
+    if (!res.ok || !data.success) {
       return {
         ok: false,
-        error: data.error || (type === "email"
-          ? "This email is already connected to another account."
-          : "This wallet is already used in another account."),
+        error:
+          data.error ||
+          (type === "email"
+            ? "This email is already connected to another account."
+            : "This wallet is already used in another account."),
       };
     }
     return { ok: true, account: data.account };
@@ -191,9 +245,13 @@ export function mergeServerAccount(serverAcc: any, fallback?: any) {
   const merged = {
     ...(fallback || {}),
     ...(serverAcc || {}),
+    uid: serverAcc?.uid || fallback?.uid,
     email: serverAcc?.email || fallback?.email || null,
     wallet: serverAcc?.wallet || fallback?.wallet || null,
-    name: serverAcc?.name || fallback?.name || (serverAcc?.email ? String(serverAcc.email).split("@")[0] : ""),
+    name:
+      serverAcc?.name ||
+      fallback?.name ||
+      (serverAcc?.email ? String(serverAcc.email).split("@")[0] : ""),
     avatar: serverAcc?.avatar || fallback?.avatar || "",
   };
   const primary =
@@ -204,11 +262,7 @@ export function mergeServerAccount(serverAcc: any, fallback?: any) {
   const next = withPrimaryAuth(merged, primary);
 
   const db = getDb();
-  const idx = db.findIndex(
-    (a: any) =>
-      (next.email && a.email && normalizeEmail(a.email) === normalizeEmail(next.email)) ||
-      (next.wallet && a.wallet && a.wallet === next.wallet)
-  );
+  const idx = db.findIndex((a: any) => isSameAccount(a, next));
   if (idx >= 0) {
     db[idx] = { ...db[idx], ...next };
   } else {
@@ -217,6 +271,27 @@ export function mergeServerAccount(serverAcc: any, fallback?: any) {
   saveDb(db);
   writePrimaryAuthFlag(primary);
   return next;
+}
+
+export async function fetchServerSessionAccount() {
+  try {
+    const res = await fetch("/api/session", { cache: "no-store" });
+    const data = await readJsonSafe(res);
+    if (data.authenticated && data.account) {
+      return data.account;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+export async function clearServerSession() {
+  try {
+    await fetch("/api/session", { method: "DELETE" });
+  } catch {
+    // Best-effort server logout
+  }
 }
 
 export async function fetchServerAccount(opts: { email?: string | null; wallet?: string | null }) {
@@ -237,7 +312,7 @@ export async function fetchServerAccount(opts: { email?: string | null; wallet?:
         currentWallet: wallet,
       }),
     });
-    const data = await res.json();
+    const data = await readJsonSafe(res);
     const account = data.account || null;
     if (!account) return null;
     return {
@@ -256,10 +331,4 @@ export async function readJsonSafe(res: Response) {
   } catch {
     return {};
   }
-}
-
-export function initialsAvatarHtml(name: string, size = 120) {
-  const letter = initialFromAccount(name);
-  const font = Math.round(size * 0.42);
-  return `<div class="custom-avatar" style="width:${size}px;height:${size}px;border-radius:50%;background:linear-gradient(135deg,#7c5cff,#22d3ee);display:flex;align-items:center;justify-content:center;font-size:${font}px;font-weight:700;color:#fff;border:2px solid rgba(255,255,255,0.22);box-shadow:0 12px 32px rgba(124,92,255,0.32);">${letter}</div>`;
 }

@@ -1,60 +1,87 @@
 import { NextResponse } from "next/server";
-import { clientIpFromRequest, getRoomService } from "../../../lib/dtelecom";
-import { getGlobalAvatars, getRoomState, saveRoomState, upsertGlobalAvatar } from "../../../lib/room-store";
-import { parseParticipantMeta, serializeParticipantMeta } from "../../../lib/types";
+import { bearerToken, getRoomService, verifyRoomParticipant } from "../../../lib/dtelecom";
+import { upsertAccountRecord } from "../../../lib/identity-store";
+import { getRoomState, saveRoomState, setUserAvatar } from "../../../lib/room-store";
+import { getServerSession } from "../../../lib/session";
+import { parseParticipantMeta, sanitizeAvatarUrl, serializeParticipantMeta } from "../../../lib/types";
 
 export const dynamic = "force-dynamic";
 
 export async function POST(req: Request) {
   try {
+    const session = await getServerSession();
+    const token = bearerToken(req);
+
     const body = (await req.json()) as {
       name?: string;
       avatar?: string;
       room?: string;
-      serverUrl?: string;
     };
-    const name = (body.name || "").trim();
-    const avatar = typeof body.avatar === "string" ? body.avatar : "";
+    const room = (body.room || "").trim();
+    const displayName = (body.name || "").trim().slice(0, 64);
+    const safeAvatar = sanitizeAvatarUrl(body.avatar);
 
-    const avatars = name && avatar
-      ? await upsertGlobalAvatar(name, avatar)
-      : await getGlobalAvatars();
+    let actorIdentity = session?.uid || "";
+    if (!actorIdentity && token && room) {
+      const verified = verifyRoomParticipant(token, room);
+      actorIdentity = verified.identity;
+    }
 
-    if (body.room && name && avatar) {
-      const state = await getRoomState(body.room);
+    if (!actorIdentity) {
+      return NextResponse.json({ success: false, error: "Authentication required." }, { status: 401 });
+    }
+
+    if (safeAvatar) {
+      await setUserAvatar(actorIdentity, safeAvatar);
+    }
+
+    if (session) {
+      await upsertAccountRecord({
+        uid: session.uid,
+        email: session.email,
+        wallet: session.wallet,
+        primary_auth: session.primaryAuth,
+        ...(displayName ? { name: displayName } : {}),
+        ...(body.avatar !== undefined ? { avatar: safeAvatar } : {}),
+      });
+    }
+
+    let avatars: Record<string, string> = {};
+    if (room) {
+      const state = await getRoomState(room);
       if (state) {
-        state.avatars = { ...state.avatars, [name]: avatar };
-        await saveRoomState(body.room, state);
+        if (safeAvatar) {
+          state.avatars = {
+            ...state.avatars,
+            [actorIdentity]: safeAvatar,
+            ...(displayName ? { [displayName]: safeAvatar } : {}),
+          };
+          await saveRoomState(room, state);
+        }
+        avatars = state.avatars || {};
       }
-      try {
-        const roomService = await getRoomService(body.serverUrl, clientIpFromRequest(req));
-        const participant = await roomService.getParticipant(body.room, name);
-        const meta = parseParticipantMeta(participant.metadata);
-        await roomService.updateParticipant(
-          body.room,
-          name,
-          serializeParticipantMeta({ ...meta, avatar }),
-          participant.permission,
-          participant.name || name
-        );
-      } catch {
-        // Participant metadata update is best-effort; KV is the durable store.
+
+      if (safeAvatar) {
+        try {
+          const roomService = getRoomService();
+          const participant = await roomService.getParticipant(room, actorIdentity);
+          const meta = parseParticipantMeta(participant.metadata);
+          await roomService.updateParticipant(
+            room,
+            actorIdentity,
+            serializeParticipantMeta({ ...meta, avatar: safeAvatar }),
+            participant.permission,
+            participant.name || displayName || actorIdentity
+          );
+        } catch {
+          // Best-effort metadata refresh; durable storage already holds the avatar map.
+        }
       }
     }
 
     return NextResponse.json({ success: true, avatars });
   } catch (error: unknown) {
-    const message = error instanceof Error ? error.message : "Unknown error";
-    return NextResponse.json({ success: false, error: message }, { status: 500 });
-  }
-}
-
-export async function GET() {
-  try {
-    const avatars = await getGlobalAvatars();
-    return NextResponse.json({ success: true, avatars });
-  } catch (error: unknown) {
-    const message = error instanceof Error ? error.message : "Unknown error";
+    const message = error instanceof Error ? error.message : "Could not sync avatar.";
     return NextResponse.json({ success: false, error: message }, { status: 500 });
   }
 }

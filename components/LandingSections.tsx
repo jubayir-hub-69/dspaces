@@ -165,8 +165,8 @@ export function LiveMeetingPreview({ paused = false }: { paused?: boolean }) {
         {/* Live AI Co-pilot Strip */}
         <div className="mx-4 mb-4 rounded-xl border border-cyan-400/25 bg-cyan-500/[0.07] p-3.5">
           <div className="flex items-center justify-between gap-2 mb-1.5">
-            <span className="inline-flex items-center gap-1.5 text-xs font-bold text-cyan-300">
-              <span>✦ Gemini Co-pilot</span>
+            <span className="inline-flex items-center gap-1.5 text-xs font-bold text-[var(--accent-cyan-text)]">
+              <span>✦ AI Co-pilot</span>
               <span className="font-normal text-[var(--text-muted)]">· Bilingual recap</span>
             </span>
             <span className="inline-flex items-center gap-1">
@@ -239,28 +239,28 @@ export function FeaturesBentoSection() {
           </div>
         </article>
 
-        {/* Large Tile 2: Gemini AI Co-pilot */}
+        {/* Large Tile 2: Streaming STT & OpenRouter AI */}
         <article
           onPointerMove={handleSpotlightMove}
           className="spotlight-card md:col-span-3 dspaces-surface rounded-2xl p-6 flex flex-col justify-between gap-5 transition-colors hover:border-[var(--border-strong)]"
         >
           <div>
-            <span className="inline-flex items-center gap-1.5 rounded-lg bg-cyan-500/15 border border-cyan-400/30 px-2.5 py-1 text-xs font-semibold text-cyan-300 mb-3">
-              ✦ Gemini Live AI
+            <span className="inline-flex items-center gap-1.5 rounded-lg bg-cyan-500/15 border border-cyan-500/30 px-2.5 py-1 text-xs font-semibold text-[var(--accent-cyan-text)] mb-3">
+              ✦ Streaming STT + OpenRouter AI
             </span>
             <h3 className="font-display text-xl font-bold mb-2">
               Native-script transcription & bilingual summaries
             </h3>
             <p className="text-sm text-[var(--text-muted)] leading-relaxed">
-              A server-side AI agent captures everyone’s speech, restores native scripts (বাংলা, हिन्दी, English), answers live questions, and saves structured recaps.
+              dTelecom Cloud Streaming STT captures live speech across ~100 languages while OpenRouter AI restores native scripts (বাংলা, हिन्दी, English), answers live questions, and saves recaps.
             </p>
           </div>
           <div className="rounded-xl border border-[var(--border-line)] bg-[var(--surface-2)] p-3.5 flex items-center justify-between gap-3 text-xs">
             <div className="space-y-1 min-w-0">
               <p className="text-[var(--text-muted)] truncate">“আমরা পরের সপ্তাহে মেইননেট আপডেট লঞ্চ করব”</p>
-              <p className="text-cyan-300 font-medium truncate">→ Action: Launch mainnet update next week</p>
+              <p className="text-[var(--accent-cyan-text)] font-medium truncate">→ Action: Launch mainnet update next week</p>
             </div>
-            <span className="rounded-lg bg-cyan-500/15 border border-cyan-400/30 px-2.5 py-1 font-semibold text-cyan-300 shrink-0">
+            <span className="rounded-lg bg-cyan-500/15 border border-cyan-500/30 px-2.5 py-1 font-semibold text-[var(--accent-cyan-text)] shrink-0">
               EN | বাং
             </span>
           </div>
@@ -408,7 +408,7 @@ export function HowItWorksSection() {
     {
       step: "03",
       title: "Meet, transcribe & export",
-      desc: "Talk over dTelecom's decentralized SFU while Gemini transcribes live and prepares English + বাংলা recaps.",
+      desc: "Talk over dTelecom Cloud SFU while Streaming STT & OpenRouter AI prepare English + বাংলা recaps.",
     },
   ];
 

@@ -21,7 +21,9 @@ import { SolanaNetworkBadge } from "../components/SolanaNetworkBadge";
 import { useTheme } from "../components/ThemeProvider";
 import { useToast } from "../components/ToastProvider";
 import {
+  clearServerSession,
   fetchServerAccount,
+  fetchServerSessionAccount,
   getDb,
   mergeServerAccount,
   normalizeEmail,
@@ -37,6 +39,16 @@ const WalletMultiButton = dynamic(
   () => import("@solana/wallet-adapter-react-ui").then((mod) => mod.WalletMultiButton),
   { ssr: false }
 );
+
+type HealthStatus = {
+  checked: boolean;
+  ok: boolean;
+  dtelecomReady: boolean;
+  dtelecomMode: string;
+  storageBackend: string;
+  storageHealthy: boolean;
+  aiConfigured: boolean;
+};
 
 function parseDurationSeconds(raw?: string): number {
   if (!raw) return 0;
@@ -66,7 +78,7 @@ function greetingForNow(): string {
 export default function Home() {
   const router = useRouter();
   const { connected, publicKey, disconnect } = useWallet();
-  const { authenticated, authenticating } = useSiwsAuth();
+  const { authenticated, authenticating, verifiedAccount } = useSiwsAuth();
   const { isDark, toggleScheme, motionPaused, setMotionPaused } = useTheme();
   const { toast } = useToast();
   const liveWalletRef = useRef(false);
@@ -92,6 +104,15 @@ export default function Home() {
   const [history, setHistory] = useState<MeetingHistoryEntry[]>([]);
   const [burstSignal, setBurstSignal] = useState(0);
   const [successFlash, setSuccessFlash] = useState(false);
+  const [health, setHealth] = useState<HealthStatus>({
+    checked: false,
+    ok: false,
+    dtelecomReady: false,
+    dtelecomMode: "cloud-v4",
+    storageBackend: "checking",
+    storageHealthy: false,
+    aiConfigured: false,
+  });
 
   useEffect(() => {
     if (otpCooldown <= 0) return;
@@ -108,42 +129,68 @@ export default function Home() {
     }
   };
 
+  // Hydrate authenticated session from verified HttpOnly cookie + local cache
   useEffect(() => {
+    let cancelled = false;
     const sessionId = localStorage.getItem("dspaces_active_session");
+
     if (sessionId) {
       const db = getDb();
       let acc = db.find((a: any) => a.email === sessionId || a.wallet === sessionId);
-      const looksLikeEmail = sessionId.includes("@");
       if (acc) {
         const primary = resolvePrimaryAuth(acc);
         if (acc.primary_auth !== primary || acc.primaryAuth !== primary) {
           acc = withPrimaryAuth(acc, primary);
-          const dbAfter = db.map((a: any) =>
-            a.email === acc.email && a.wallet === acc.wallet ? acc : a
-          );
-          saveDb(dbAfter);
+          saveDb(db.map((a: any) => (a.email === acc.email && a.wallet === acc.wallet ? acc : a)));
         }
         writePrimaryAuthFlag(primary);
         setMyAcc(acc);
         setUserName(acc.name);
       }
       loadHistoryForSession(sessionId);
-
-      fetchServerAccount({
-        email: looksLikeEmail ? sessionId : acc?.email || null,
-        wallet: looksLikeEmail ? acc?.wallet || null : sessionId,
-      }).then((serverAcc) => {
-        if (!serverAcc) {
-          if (!acc) localStorage.removeItem("dspaces_active_session");
-          return;
-        }
-        const hydrated = mergeServerAccount(serverAcc, acc || serverAcc);
-        if (hydrated) {
-          setMyAcc(hydrated);
-          setUserName(hydrated.name);
-        }
-      });
     }
+
+    (async () => {
+      const serverSessionAcc = await fetchServerSessionAccount();
+      if (cancelled) return;
+      if (serverSessionAcc) {
+        const merged = mergeServerAccount(serverSessionAcc, serverSessionAcc);
+        if (merged) {
+          const primary = resolvePrimaryAuth(merged);
+          const sessionKey =
+            primary === "wallet" && merged.wallet
+              ? merged.wallet
+              : merged.email || merged.wallet || sessionId || "";
+          if (sessionKey) {
+            localStorage.setItem("dspaces_active_session", sessionKey);
+            loadHistoryForSession(sessionKey);
+          }
+          setMyAcc(merged);
+          setUserName(merged.name);
+        }
+        return;
+      }
+
+      if (sessionId) {
+        const looksLikeEmail = sessionId.includes("@");
+        const db = getDb();
+        const localAcc = db.find((a: any) => a.email === sessionId || a.wallet === sessionId);
+        const serverAcc = await fetchServerAccount({
+          email: looksLikeEmail ? sessionId : localAcc?.email || null,
+          wallet: looksLikeEmail ? localAcc?.wallet || null : sessionId,
+        });
+        if (cancelled) return;
+        if (serverAcc) {
+          const hydrated = mergeServerAccount(serverAcc, localAcc || serverAcc);
+          if (hydrated) {
+            setMyAcc(hydrated);
+            setUserName(hydrated.name);
+          }
+        } else if (!localAcc) {
+          localStorage.removeItem("dspaces_active_session");
+        }
+      }
+    })();
 
     const urlParams = new URLSearchParams(window.location.search);
     const joinId = urlParams.get("room") || urlParams.get("id");
@@ -155,8 +202,48 @@ export default function Home() {
     if (incomingMode === "important") {
       setJoinMode("important");
     }
+
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
+  // Live infrastructure health check when signed in
+  useEffect(() => {
+    if (!myAcc) return;
+    let cancelled = false;
+    fetch("/api/health", { cache: "no-store" })
+      .then((res) => readJsonSafe(res))
+      .then((data) => {
+        if (cancelled) return;
+        setHealth({
+          checked: true,
+          ok: data.ok === true,
+          dtelecomReady: data.dtelecom?.configured === true,
+          dtelecomMode: data.dtelecom?.mode || "cloud-v4",
+          storageBackend: data.storage?.provider || "unknown",
+          storageHealthy: data.storage?.healthy === true,
+          aiConfigured: data.ai?.configured === true,
+        });
+      })
+      .catch(() => {
+        if (cancelled) return;
+        setHealth({
+          checked: true,
+          ok: false,
+          dtelecomReady: false,
+          dtelecomMode: "offline",
+          storageBackend: "unreachable",
+          storageHealthy: false,
+          aiConfigured: false,
+        });
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [myAcc]);
+
+  // Complete Solana SIWS login once WalletProvider verifies signature on /api/siws
   useEffect(() => {
     const sessionId = localStorage.getItem("dspaces_active_session");
 
@@ -164,73 +251,42 @@ export default function Home() {
       liveWalletRef.current = true;
       const walletStr = publicKey.toString();
 
-      if (!sessionId) {
+      if (!sessionId || !myAcc) {
         setSuccessFlash(true);
-        fetch("/api/global-db", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ action: "ADD", type: "wallet", value: walletStr }),
-        })
-          .then((res) => res.json())
-          .then(async (data) => {
-            const fetched = await fetchServerAccount({
-              email: data.account?.email || null,
-              wallet: walletStr,
-            });
-            const serverAcc = fetched || data.account || null;
-            const db = getDb();
-            let local =
-              db.find((a: any) => a.wallet === walletStr) ||
-              db.find(
-                (a: any) =>
-                  serverAcc?.email &&
-                  a.email &&
-                  normalizeEmail(a.email) === normalizeEmail(serverAcc.email)
-              );
-            if (!local) {
-              local = withPrimaryAuth(
-                {
-                  email: serverAcc?.email || null,
-                  wallet: walletStr,
-                  name: serverAcc?.name || walletStr.substring(0, 6),
-                  avatar: serverAcc?.avatar || "",
-                },
-                "wallet"
-              );
-            }
-            const acc = mergeServerAccount(serverAcc, local) || local;
-            const primary = resolvePrimaryAuth(acc);
-            writePrimaryAuthFlag(primary);
-            const sessionKey = primary === "email" && acc.email ? acc.email : walletStr;
-            localStorage.setItem("dspaces_active_session", sessionKey);
-            loadHistoryForSession(sessionKey);
-            setMyAcc(acc);
-            setUserName(acc.name);
-            toast(`Signed in as ${acc.name}`, "success");
-          })
-          .catch(() => {
-            const db = getDb();
-            let acc = db.find((a: any) => a.wallet === walletStr);
-            if (!acc) {
-              acc = withPrimaryAuth(
-                { email: null, wallet: walletStr, name: walletStr.substring(0, 6), avatar: "" },
-                "wallet"
-              );
-              db.push(acc);
-              saveDb(db);
-            }
-            writePrimaryAuthFlag(resolvePrimaryAuth(acc));
-            localStorage.setItem("dspaces_active_session", walletStr);
-            loadHistoryForSession(walletStr);
-            setMyAcc(acc);
-            setUserName(acc.name);
-          });
+        const seedAccount = verifiedAccount || {
+          email: null,
+          wallet: walletStr,
+          name: walletStr.substring(0, 6),
+          avatar: "",
+          primary_auth: "wallet",
+        };
+        const db = getDb();
+        const local =
+          db.find((a: any) => a.wallet === walletStr) ||
+          db.find(
+            (a: any) =>
+              seedAccount?.email &&
+              a.email &&
+              normalizeEmail(a.email) === normalizeEmail(seedAccount.email)
+          ) ||
+          withPrimaryAuth(seedAccount, "wallet");
+        const acc = mergeServerAccount(seedAccount, local) || local;
+        const primary = resolvePrimaryAuth(acc);
+        writePrimaryAuthFlag(primary);
+        const sessionKey = primary === "email" && acc.email ? acc.email : walletStr;
+        localStorage.setItem("dspaces_active_session", sessionKey);
+        loadHistoryForSession(sessionKey);
+        setMyAcc(acc);
+        setUserName(acc.name);
+        if (!sessionId) {
+          toast(`Signed in as ${acc.name}`, "success");
+        }
       }
     } else if (liveWalletRef.current && !connected && sessionId && myAcc && myAcc.wallet === sessionId) {
       liveWalletRef.current = false;
-      handleLogout();
+      void handleLogout();
     }
-  }, [authenticated, connected, publicKey]);
+  }, [authenticated, connected, publicKey, verifiedAccount]);
 
   const handleSendOTP = async (e?: React.FormEvent) => {
     e?.preventDefault();
@@ -285,16 +341,7 @@ export default function Home() {
       if (data.success) {
         setSuccessFlash(true);
         const verifiedEmail = normalizeEmail(data.email || data.account?.email || email);
-        const fetched = await fetchServerAccount({
-          email: verifiedEmail,
-          wallet: data.wallet || data.account?.wallet || null,
-        });
-        const serverAcc = fetched || data.account || null;
-        fetch("/api/global-db", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ action: "ADD", type: "email", value: verifiedEmail }),
-        });
+        const serverAcc = data.account || null;
         const db = getDb();
         let local =
           db.find((a: any) => a.email && normalizeEmail(a.email) === verifiedEmail) ||
@@ -332,7 +379,8 @@ export default function Home() {
     }
   };
 
-  const handleLogout = () => {
+  const handleLogout = async () => {
+    await clearServerSession();
     localStorage.removeItem("dspaces_active_session");
     localStorage.removeItem("dspaces_primary_auth");
     setMyAcc(null);
@@ -382,13 +430,18 @@ export default function Home() {
       });
       const data = await readJsonSafe(res);
       if (!res.ok || data.error) {
+        if (res.status === 401) {
+          toast("Your session expired. Please sign in again.", "error");
+          await handleLogout();
+          return;
+        }
         toast(data.error || "Could not create the room.", "error");
         return;
       }
       const modeQuery = mode === "important" ? "&mode=important" : "";
       router.push(`/room?id=${room}&name=${encodeURIComponent(cleanName)}${modeQuery}`);
     } catch {
-      toast("Could not create the room.", "error");
+      toast("Could not reach the server. Please check your connection.", "error");
     } finally {
       setCreatingMode("");
     }
@@ -411,7 +464,7 @@ export default function Home() {
       return;
     }
     if (!parsedJoinRoom) {
-      setJoinError("Format must match dSpaces-1234 (4 digits) or a valid dSpaces invite URL.");
+      setJoinError("Format must match dSpaces-1234 or a valid dSpaces invite URL.");
       return;
     }
 
@@ -439,30 +492,22 @@ export default function Home() {
   };
 
   // =========================================================================
-  // LOGGED-IN EXPERIENCE: Unified AppShell + Redesigned Dashboard
+  // LOGGED-IN EXPERIENCE: Calm, Focused, Easy-to-Scan Workspace
   // =========================================================================
   if (myAcc) {
-    const todayLabel = new Date().toLocaleDateString("en-US", {
-      weekday: "short",
-      month: "short",
-      day: "numeric",
-    });
-
     return (
       <>
-        <div className="bg-aurora bg-aurora-subtle" />
-        <div className="bg-grid" />
-        <SignalMesh isDark={isDark} paused={motionPaused} density="subtle" />
+        <div className="bg-aurora bg-aurora-static bg-aurora-subtle" />
 
         <AppShell
           active="home"
-          title="Dashboard"
-          subtitle="Start an instant room, launch a Spaces stage, or review AI meeting recaps."
+          title="Home"
+          subtitle="Start a room, join by code, or review your recent meetings."
           account={myAcc}
-          onLogout={handleLogout}
+          onLogout={() => void handleLogout()}
         >
           <div className="space-y-6 animate-enter">
-            {/* Greeting + Inline Editable Display Name */}
+            {/* Step 1: Greeting + Honest Live Status */}
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div>
                 <div className="flex flex-wrap items-center gap-2.5">
@@ -479,7 +524,7 @@ export default function Home() {
                       aria-label="Edit display name"
                       className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-line)] bg-[var(--surface-2)] px-2.5 py-1 text-xs font-medium text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:border-[var(--border-strong)] transition-colors"
                     >
-                      <svg className="w-3.5 h-3.5 text-cyan-400" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                      <svg className="w-3.5 h-3.5 text-[var(--accent-cyan-text)]" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
                         <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M15.232 5.232l3.536 3.536m-2.036-5.036a2.5 2.5 0 113.536 3.536L6.5 21.036H3v-3.572L16.732 3.732z" />
                       </svg>
                       <span>Rename</span>
@@ -504,7 +549,7 @@ export default function Home() {
                         autoComplete="name"
                         value={userName}
                         onChange={(e) => setUserName(e.target.value)}
-                        className="h-9 w-44 rounded-xl border border-cyan-400/50 bg-[var(--surface-2)] px-3 text-sm font-semibold outline-none"
+                        className="h-9 w-44 rounded-xl border border-cyan-500/50 bg-[var(--surface-2)] px-3 text-sm font-semibold outline-none"
                         autoFocus
                       />
                       <button type="submit" className="btn-primary h-9 px-3 text-xs">
@@ -524,274 +569,315 @@ export default function Home() {
                   )}
                 </div>
                 <p className="mt-1 text-sm text-[var(--text-muted)]">
-                  Rooms route over dTelecom’s decentralized SFU with optional Gemini AI transcription.
+                  Pick a room type below or paste a room link to jump straight in.
                 </p>
               </div>
 
               <div className="flex items-center gap-2 self-start sm:self-auto">
-                <span className="rounded-xl border border-[var(--border-line)] bg-[var(--surface-1)] px-3 py-1.5 font-mono text-xs text-[var(--text-muted)]">
-                  {todayLabel}
+                <span
+                  className={`inline-flex items-center gap-2 rounded-full border px-3 py-1.5 text-xs font-semibold ${
+                    !health.checked
+                      ? "border-[var(--border-line)] bg-[var(--surface-1)] text-[var(--text-muted)]"
+                      : health.ok
+                        ? "border-emerald-500/35 bg-emerald-500/10 text-emerald-500 dark:text-emerald-300"
+                        : "border-amber-500/35 bg-amber-500/10 text-[var(--accent-amber-text)]"
+                  }`}
+                >
+                  <span
+                    className={`h-2 w-2 rounded-full ${
+                      !health.checked
+                        ? "bg-slate-400"
+                        : health.ok
+                          ? "bg-emerald-400"
+                          : "bg-amber-400"
+                    }`}
+                    aria-hidden="true"
+                  />
+                  <span>
+                    {!health.checked
+                      ? "Checking network…"
+                      : health.ok
+                        ? "dTelecom Cloud v4 Ready"
+                        : "Service check warning"}
+                  </span>
                 </span>
               </div>
             </div>
 
-            {/* Main Grid: Hero Action Card (Left 8 cols) + Stats & Network (Right 4 cols) */}
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
-              {/* Hero Action Surface */}
-              <div className="lg:col-span-8 dspaces-surface rounded-2xl p-5 sm:p-6 flex flex-col justify-between gap-5">
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                  {/* Action Tile 1: Instant Video Room */}
-                  <button
-                    type="button"
-                    disabled={!!creatingMode}
-                    onPointerMove={handleSpotlightMove}
-                    onClick={() => void createAndEnterRoom("standard")}
-                    className="spotlight-card group text-left rounded-xl border border-[var(--border-line)] bg-[var(--surface-2)] hover:border-[#7c5cff]/55 p-5 flex flex-col justify-between gap-5 transition-all duration-200 hover:-translate-y-0.5"
-                  >
-                    <div className="flex items-start justify-between gap-3">
-                      <span className="flex h-11 w-11 items-center justify-center rounded-xl bg-[#7c5cff] text-white shadow-lg shadow-[#7c5cff]/35 transition-transform duration-200 group-hover:scale-105">
-                        {creatingMode === "standard" ? (
-                          <span className="h-5 w-5 rounded-full border-2 border-white/30 border-t-white motion-safe:animate-spin" />
-                        ) : (
-                          <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
-                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M15 10l4.553-2.276A1 1 0 0121 8.618v6.764a1 1 0 01-1.447.894L15 14M5 18h8a2 2 0 002-2V8a2 2 0 00-2-2H5a2 2 0 00-2 2v8a2 2 0 002 2z" />
-                          </svg>
-                        )}
-                      </span>
-                      <span className="rounded-full bg-[#7c5cff]/15 border border-[#7c5cff]/30 px-2.5 py-0.5 text-xs font-semibold text-[#c4b5fd]">
-                        Instant
-                      </span>
-                    </div>
-                    <div>
-                      <h3 className="font-display text-lg font-bold flex items-center justify-between">
-                        <span>New video room</span>
-                        <span className="text-[#a78bfa] transition-transform group-hover:translate-x-0.5" aria-hidden="true">→</span>
-                      </h3>
-                      <p className="mt-1 text-xs sm:text-sm text-[var(--text-muted)] leading-relaxed">
-                        Open collaboration with HD grid, screen sharing & live AI notes.
-                      </p>
-                    </div>
-                  </button>
-
-                  {/* Action Tile 2: Spaces Stage Room */}
-                  <button
-                    type="button"
-                    disabled={!!creatingMode}
-                    onPointerMove={handleSpotlightMove}
-                    onClick={() => void createAndEnterRoom("important")}
-                    className="spotlight-card group text-left rounded-xl border border-amber-500/25 bg-[var(--surface-2)] hover:border-amber-400/60 p-5 flex flex-col justify-between gap-5 transition-all duration-200 hover:-translate-y-0.5"
-                  >
-                    <div className="flex items-start justify-between gap-3">
-                      <span className="flex h-11 w-11 items-center justify-center rounded-xl bg-amber-500 text-black shadow-lg shadow-amber-500/30 transition-transform duration-200 group-hover:scale-105">
-                        {creatingMode === "important" ? (
-                          <span className="h-5 w-5 rounded-full border-2 border-black/30 border-t-black motion-safe:animate-spin" />
-                        ) : (
-                          <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
-                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M19 11a7 7 0 01-7 7m0 0a7 7 0 01-7-7m7 7v4m0 0H8m4 0h4m-4-8a3 3 0 01-3-3V5a3 3 0 116 0v6a3 3 0 01-3 3z" />
-                          </svg>
-                        )}
-                      </span>
-                      <span className="rounded-full bg-amber-500/15 border border-amber-400/35 px-2.5 py-0.5 text-xs font-semibold text-amber-300">
-                        Spaces Mode
-                      </span>
-                    </div>
-                    <div>
-                      <h3 className="font-display text-lg font-bold flex items-center justify-between">
-                        <span>Important meeting</span>
-                        <span className="text-amber-400 transition-transform group-hover:translate-x-0.5" aria-hidden="true">→</span>
-                      </h3>
-                      <p className="mt-1 text-xs sm:text-sm text-[var(--text-muted)] leading-relaxed">
-                        Host-only mic by default. Listeners raise a hand ✋ to speak on stage.
-                      </p>
-                    </div>
-                  </button>
-                </div>
-
-                {/* Smart Join Bar */}
-                <form onSubmit={handleJoinRoom} className="pt-4 border-t border-[var(--border-line)]">
-                  <div className="flex items-center justify-between mb-2">
-                    <label htmlFor="dashboard-join-input" className="text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                      Join with a Room ID or Invite Link
-                    </label>
-                    {parsedJoinRoom && (
-                      <span className="inline-flex items-center gap-1.5 text-xs font-mono font-semibold text-emerald-400">
-                        <span>✓ Detected {parsedJoinRoom.id}</span>
-                        {(parsedJoinRoom.mode === "important" || joinMode === "important") && (
-                          <span className="rounded bg-amber-500/20 px-1.5 py-0.5 text-amber-300 font-sans">
-                            Spaces Listener
-                          </span>
-                        )}
-                      </span>
-                    )}
-                  </div>
-
-                  <div className="flex flex-col sm:flex-row gap-2.5">
-                    <input
-                      id="dashboard-join-input"
-                      type="text"
-                      value={roomId}
-                      onChange={(e) => {
-                        setRoomId(e.target.value);
-                        if (joinError) setJoinError("");
-                        if (!e.target.value.includes("mode=important")) setJoinMode("");
-                      }}
-                      aria-invalid={joinError ? "true" : undefined}
-                      aria-describedby={joinError ? "dashboard-join-error" : undefined}
-                      placeholder="Paste link or enter dSpaces-1234"
-                      className="flex-1 h-12 rounded-xl border border-[var(--border-line)] bg-[var(--surface-2)] px-4 font-mono text-sm text-[var(--text-primary)] placeholder:font-sans placeholder:text-[var(--text-subtle)] focus:border-cyan-400 outline-none transition-colors"
-                    />
-                    <button type="submit" className="btn-primary h-12 px-6 text-sm shrink-0">
-                      <span>Join room</span>
-                      <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
-                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M13 7l5 5m0 0l-5 5m5-5H6" />
-                      </svg>
-                    </button>
-                  </div>
-
-                  {joinError && (
-                    <p id="dashboard-join-error" className="mt-2 text-xs font-medium text-rose-400">
-                      {joinError}
-                    </p>
-                  )}
-                </form>
-              </div>
-
-              {/* Workspace Stats & Network Health */}
-              <div className="lg:col-span-4 dspaces-surface rounded-2xl p-5 sm:p-6 flex flex-col justify-between gap-5">
-                <div>
-                  <div className="flex items-center justify-between mb-4">
-                    <h3 className="text-xs font-bold uppercase tracking-wider text-[var(--text-muted)]">
-                      Your Activity
-                    </h3>
-                    <Link href="/meetings" className="text-xs font-semibold text-cyan-400 hover:underline">
-                      All history →
-                    </Link>
-                  </div>
-
-                  <div className="grid grid-cols-3 gap-2.5">
-                    <div className="rounded-xl border border-[var(--border-line)] bg-[var(--surface-2)] p-3.5">
-                      <p className="font-display text-2xl font-bold">{stats.totalCalls}</p>
-                      <p className="text-xs text-[var(--text-muted)] mt-0.5">Sessions</p>
-                    </div>
-                    <div className="rounded-xl border border-[var(--border-line)] bg-[var(--surface-2)] p-3.5">
-                      <p className="font-display text-2xl font-bold">{stats.talkTime}</p>
-                      <p className="text-xs text-[var(--text-muted)] mt-0.5">Talk time</p>
-                    </div>
-                    <div className="rounded-xl border border-[var(--border-line)] bg-[var(--surface-2)] p-3.5">
-                      <p className="font-display text-2xl font-bold text-cyan-400">{stats.aiReports}</p>
-                      <p className="text-xs text-[var(--text-muted)] mt-0.5">AI notes ✦</p>
-                    </div>
-                  </div>
-                </div>
-
-                <div className="rounded-xl border border-[var(--border-line)] bg-[var(--surface-2)] p-4 space-y-2.5">
-                  <div className="flex items-center justify-between text-xs">
-                    <span className="text-[var(--text-muted)] font-medium">Media Network</span>
-                    <span className="inline-flex items-center gap-1.5 font-semibold text-emerald-400">
-                      <span className="h-2 w-2 rounded-full bg-emerald-400 shadow-[0_0_8px_#34d399]" aria-hidden="true" />
-                      dTelecom SFU Ready
+            {/* Step 2: Primary Action Hub (Start or Join) */}
+            <section className="dspaces-surface rounded-2xl p-5 sm:p-6 space-y-5">
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                {/* Action 1: Instant Video Room */}
+                <button
+                  type="button"
+                  disabled={!!creatingMode}
+                  onPointerMove={handleSpotlightMove}
+                  onClick={() => void createAndEnterRoom("standard")}
+                  className="spotlight-card group text-left rounded-xl border border-[var(--border-line)] bg-[var(--surface-2)] hover:border-[#7c5cff]/55 p-5 flex flex-col justify-between gap-4 transition-all duration-200 hover:-translate-y-0.5"
+                >
+                  <div className="flex items-center justify-between gap-3">
+                    <span className="flex h-11 w-11 items-center justify-center rounded-xl bg-[#7c5cff] text-white shadow-lg shadow-[#7c5cff]/30 transition-transform duration-200 group-hover:scale-105">
+                      {creatingMode === "standard" ? (
+                        <span className="h-5 w-5 rounded-full border-2 border-white/30 border-t-white motion-safe:animate-spin" />
+                      ) : (
+                        <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M15 10l4.553-2.276A1 1 0 0121 8.618v6.764a1 1 0 01-1.447.894L15 14M5 18h8a2 2 0 002-2V8a2 2 0 00-2-2H5a2 2 0 00-2 2v8a2 2 0 002 2z" />
+                        </svg>
+                      )}
+                    </span>
+                    <span className="rounded-full bg-[#7c5cff]/12 border border-[#7c5cff]/30 px-2.5 py-0.5 text-xs font-semibold text-[var(--accent-violet-text)]">
+                      Open Room
                     </span>
                   </div>
-                  <div className="flex items-center justify-between text-xs">
-                    <span className="text-[var(--text-muted)] font-medium">Identity Layer</span>
+                  <div>
+                    <h3 className="font-display text-lg font-bold flex items-center justify-between">
+                      <span>New Video Call</span>
+                      <span className="text-[var(--accent-violet-text)] transition-transform group-hover:translate-x-0.5" aria-hidden="true">
+                        →
+                      </span>
+                    </h3>
+                    <p className="mt-1 text-xs sm:text-sm text-[var(--text-muted)] leading-relaxed">
+                      Everyone can talk, share screens, chat, and use live AI notes.
+                    </p>
+                  </div>
+                </button>
+
+                {/* Action 2: Spaces Stage Mode */}
+                <button
+                  type="button"
+                  disabled={!!creatingMode}
+                  onPointerMove={handleSpotlightMove}
+                  onClick={() => void createAndEnterRoom("important")}
+                  className="spotlight-card group text-left rounded-xl border border-amber-500/25 bg-[var(--surface-2)] hover:border-amber-500/60 p-5 flex flex-col justify-between gap-4 transition-all duration-200 hover:-translate-y-0.5"
+                >
+                  <div className="flex items-center justify-between gap-3">
+                    <span className="flex h-11 w-11 items-center justify-center rounded-xl bg-amber-500 text-black shadow-lg shadow-amber-500/25 transition-transform duration-200 group-hover:scale-105">
+                      {creatingMode === "important" ? (
+                        <span className="h-5 w-5 rounded-full border-2 border-black/30 border-t-black motion-safe:animate-spin" />
+                      ) : (
+                        <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M19 11a7 7 0 01-7 7m0 0a7 7 0 01-7-7m7 7v4m0 0H8m4 0h4m-4-8a3 3 0 01-3-3V5a3 3 0 116 0v6a3 3 0 01-3 3z" />
+                        </svg>
+                      )}
+                    </span>
+                    <span className="rounded-full bg-amber-500/12 border border-amber-500/35 px-2.5 py-0.5 text-xs font-semibold text-[var(--accent-amber-text)]">
+                      Spaces Stage
+                    </span>
+                  </div>
+                  <div>
+                    <h3 className="font-display text-lg font-bold flex items-center justify-between">
+                      <span>Host a Spaces Room</span>
+                      <span className="text-[var(--accent-amber-text)] transition-transform group-hover:translate-x-0.5" aria-hidden="true">
+                        →
+                      </span>
+                    </h3>
+                    <p className="mt-1 text-xs sm:text-sm text-[var(--text-muted)] leading-relaxed">
+                      Host-controlled stage. Listeners join muted and raise a hand ✋ to speak.
+                    </p>
+                  </div>
+                </button>
+              </div>
+
+              {/* Clean Single-Row Join Bar */}
+              <form onSubmit={handleJoinRoom} className="pt-4 border-t border-[var(--border-line)]">
+                <div className="flex items-center justify-between gap-2 mb-2">
+                  <label htmlFor="dashboard-join-input" className="text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                    Join an existing room
+                  </label>
+                  {parsedJoinRoom && (
+                    <span className="inline-flex items-center gap-1.5 text-xs font-mono font-semibold text-emerald-500 dark:text-emerald-400">
+                      <span>✓ {parsedJoinRoom.id}</span>
+                      {(parsedJoinRoom.mode === "important" || joinMode === "important") && (
+                        <span className="rounded bg-amber-500/15 px-1.5 py-0.5 text-[var(--accent-amber-text)] font-sans">
+                          Spaces
+                        </span>
+                      )}
+                    </span>
+                  )}
+                </div>
+
+                <div className="flex flex-col sm:flex-row gap-2.5">
+                  <input
+                    id="dashboard-join-input"
+                    type="text"
+                    value={roomId}
+                    onChange={(e) => {
+                      setRoomId(e.target.value);
+                      if (joinError) setJoinError("");
+                      if (!e.target.value.includes("mode=important")) setJoinMode("");
+                    }}
+                    aria-invalid={joinError ? "true" : undefined}
+                    aria-describedby={joinError ? "dashboard-join-error" : undefined}
+                    placeholder="Paste invite link or type dSpaces-1234"
+                    className="flex-1 h-12 rounded-xl border border-[var(--border-line)] bg-[var(--surface-2)] px-4 font-mono text-sm text-[var(--text-primary)] placeholder:font-sans placeholder:text-[var(--text-subtle)] focus:border-cyan-500 outline-none transition-colors"
+                  />
+                  <button type="submit" className="btn-primary h-12 px-6 text-sm shrink-0">
+                    <span>Join room</span>
+                    <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M13 7l5 5m0 0l-5 5m5-5H6" />
+                    </svg>
+                  </button>
+                </div>
+
+                {joinError && (
+                  <p id="dashboard-join-error" className="mt-2 text-xs font-medium text-rose-500 dark:text-rose-400">
+                    {joinError}
+                  </p>
+                )}
+              </form>
+            </section>
+
+            {/* Step 3: Compact Activity + Recent Meetings */}
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+              {/* Recent Meetings (Main 8 cols) */}
+              <section className="lg:col-span-8 dspaces-surface rounded-2xl p-5 sm:p-6">
+                <div className="flex items-center justify-between gap-4 mb-4">
+                  <div>
+                    <h3 className="font-display text-lg font-bold">Recent Meetings</h3>
+                    <p className="text-xs text-[var(--text-muted)]">
+                      Rejoin a previous room or open its bilingual AI recap.
+                    </p>
+                  </div>
+                  {history.length > 0 && (
+                    <Link href="/meetings" className="btn-secondary px-3.5 py-2 text-xs shrink-0">
+                      View all ({history.length})
+                    </Link>
+                  )}
+                </div>
+
+                {history.length === 0 ? (
+                  <div className="rounded-xl border border-dashed border-[var(--border-line)] bg-[var(--surface-2)] py-10 px-4 text-center">
+                    <p className="font-display text-base font-semibold">No recent calls yet</p>
+                    <p className="mt-1 text-xs sm:text-sm text-[var(--text-muted)] max-w-md mx-auto">
+                      Start a Video Call or Spaces Room above. Any AI transcripts and summaries you generate will appear here automatically.
+                    </p>
+                  </div>
+                ) : (
+                  <ul className="space-y-2.5" role="list">
+                    {history.slice(0, 4).map((m) => {
+                      const hasReport = !!m.summary?.trim();
+                      const isSpaces = m.mode === "important";
+                      const accentBar = hasReport
+                        ? "before:bg-cyan-400"
+                        : isSpaces
+                          ? "before:bg-amber-400"
+                          : "before:bg-[#7c5cff]/65";
+
+                      return (
+                        <li
+                          key={m.historyId}
+                          className={`relative overflow-hidden rounded-xl border border-[var(--border-line)] bg-[var(--surface-2)] pl-5 pr-4 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:border-[var(--border-strong)] transition-colors before:content-[''] before:absolute before:left-0 before:inset-y-0 before:w-1 ${accentBar}`}
+                        >
+                          <div className="min-w-0">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="font-mono text-sm font-bold text-[var(--text-primary)] truncate">
+                                {m.title || m.roomName || m.id}
+                              </span>
+                              {m.title && (
+                                <span className="font-mono text-xs text-[var(--text-muted)]">
+                                  ({m.id})
+                                </span>
+                              )}
+                              <span className="inline-flex items-center gap-1 rounded-md border border-[var(--border-line)] bg-[var(--surface-1)] px-2 py-0.5 text-xs font-medium text-[var(--text-muted)]">
+                                {m.role === "HOST" ? "👑 Host" : "Member"}
+                              </span>
+                              {isSpaces && (
+                                <span className="rounded-md border border-amber-500/30 bg-amber-500/12 px-2 py-0.5 text-xs font-semibold text-[var(--accent-amber-text)]">
+                                  Spaces
+                                </span>
+                              )}
+                            </div>
+                            <p className="mt-1 text-xs text-[var(--text-muted)] flex flex-wrap items-center gap-x-2.5 gap-y-1">
+                              <span>{m.date}{m.time ? ` · ${m.time}` : ""}</span>
+                              <span>·</span>
+                              <span>{m.duration || "—"}</span>
+                              <span>·</span>
+                              <span>{m.participants ?? 1} {(m.participants ?? 1) === 1 ? "person" : "people"}</span>
+                            </p>
+                          </div>
+
+                          <div className="flex items-center gap-2 shrink-0">
+                            {hasReport ? (
+                              <Link
+                                href={`/meetings/${encodeURIComponent(m.historyId)}`}
+                                className="inline-flex items-center gap-1.5 rounded-xl border border-cyan-500/35 bg-cyan-500/12 px-3 py-2 text-xs font-semibold text-[var(--accent-cyan-text)] hover:bg-cyan-500/20 transition-colors"
+                              >
+                                <span>AI Report ✦</span>
+                              </Link>
+                            ) : null}
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const clean = userName.trim() || myAcc.name || "Member";
+                                const modeQ = isSpaces ? "&mode=important" : "";
+                                router.push(
+                                  `/room?id=${encodeURIComponent(m.id)}&name=${encodeURIComponent(clean)}${modeQ}`
+                                );
+                              }}
+                              className="btn-secondary px-3 py-2 text-xs"
+                            >
+                              Rejoin
+                            </button>
+                          </div>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                )}
+              </section>
+
+              {/* Compact Summary & Live Stack Card (Right 4 cols) */}
+              <aside className="lg:col-span-4 dspaces-surface rounded-2xl p-5 sm:p-6 space-y-4">
+                <div className="flex items-center justify-between">
+                  <h3 className="text-xs font-bold uppercase tracking-wider text-[var(--text-muted)]">
+                    Overview
+                  </h3>
+                  <Link href="/meetings" className="text-xs font-semibold text-[var(--accent-cyan-text)] hover:underline">
+                    All notes →
+                  </Link>
+                </div>
+
+                <div className="grid grid-cols-3 gap-2">
+                  <div className="rounded-xl border border-[var(--border-line)] bg-[var(--surface-2)] p-3 text-center">
+                    <p className="font-display text-lg sm:text-xl font-bold whitespace-nowrap">
+                      {stats.totalCalls}
+                    </p>
+                    <p className="text-[11px] text-[var(--text-muted)] mt-0.5">Calls</p>
+                  </div>
+                  <div className="rounded-xl border border-[var(--border-line)] bg-[var(--surface-2)] p-3 text-center">
+                    <p className="font-display text-lg sm:text-xl font-bold whitespace-nowrap">
+                      {stats.talkTime}
+                    </p>
+                    <p className="text-[11px] text-[var(--text-muted)] mt-0.5">Time</p>
+                  </div>
+                  <div className="rounded-xl border border-[var(--border-line)] bg-[var(--surface-2)] p-3 text-center">
+                    <p className="font-display text-lg sm:text-xl font-bold text-[var(--accent-cyan-text)] whitespace-nowrap">
+                      {stats.aiReports}
+                    </p>
+                    <p className="text-[11px] text-[var(--text-muted)] mt-0.5">AI Notes</p>
+                  </div>
+                </div>
+
+                <div className="rounded-xl border border-[var(--border-line)] bg-[var(--surface-2)] p-3.5 space-y-2.5 text-xs">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[var(--text-muted)]">Media SFU</span>
+                    <span className={`font-semibold ${health.dtelecomReady ? "text-emerald-500 dark:text-emerald-400" : "text-[var(--text-muted)]"}`}>
+                      {!health.checked ? "Checking…" : health.dtelecomReady ? "dTelecom Cloud v4" : "Not configured"}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[var(--text-muted)]">AI Assistant</span>
+                    <span className={`font-semibold ${health.aiConfigured ? "text-[var(--accent-cyan-text)]" : "text-[var(--text-muted)]"}`}>
+                      {!health.checked ? "Checking…" : health.aiConfigured ? "STT + OpenRouter" : "Unavailable"}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[var(--text-muted)]">Identity</span>
                     <SolanaNetworkBadge compact />
                   </div>
                 </div>
-              </div>
+              </aside>
             </div>
-
-            {/* Recent Meetings & AI Reports */}
-            <section className="dspaces-surface rounded-2xl p-5 sm:p-6">
-              <div className="flex items-center justify-between gap-4 mb-4">
-                <div>
-                  <h3 className="font-display text-lg font-bold">Recent meetings</h3>
-                  <p className="text-xs text-[var(--text-muted)]">
-                    Jump back into a room or open its bilingual AI recap.
-                  </p>
-                </div>
-                {history.length > 0 && (
-                  <Link href="/meetings" className="btn-secondary px-3.5 py-2 text-xs">
-                    View all ({history.length})
-                  </Link>
-                )}
-              </div>
-
-              {history.length === 0 ? (
-                <div className="rounded-xl border border-dashed border-[var(--border-line)] bg-[var(--surface-2)] py-10 px-4 text-center">
-                  <p className="font-display text-base font-semibold">No rooms in your history yet</p>
-                  <p className="mt-1 text-xs sm:text-sm text-[var(--text-muted)] max-w-md mx-auto">
-                    Start your first decentralized room above. When you enable Gemini AI during a call, your bilingual meeting summary appears right here.
-                  </p>
-                </div>
-              ) : (
-                <ul className="space-y-2.5" role="list">
-                  {history.slice(0, 4).map((m) => {
-                    const hasReport = !!m.summary?.trim();
-                    const isSpaces = m.mode === "important";
-                    const accentBar = hasReport
-                      ? "before:bg-cyan-400"
-                      : isSpaces
-                        ? "before:bg-amber-400"
-                        : "before:bg-[#7c5cff]/60";
-
-                    return (
-                      <li
-                        key={m.historyId}
-                        className={`relative overflow-hidden rounded-xl border border-[var(--border-line)] bg-[var(--surface-2)] pl-5 pr-4 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:border-[var(--border-strong)] transition-colors before:content-[''] before:absolute before:left-0 before:inset-y-0 before:w-1 ${accentBar}`}
-                      >
-                        <div className="min-w-0">
-                          <div className="flex flex-wrap items-center gap-2">
-                            <span className="font-mono text-sm font-bold text-[var(--text-primary)]">
-                              {m.title || m.roomName || m.id}
-                            </span>
-                            {m.title && (
-                              <span className="font-mono text-xs text-[var(--text-muted)]">
-                                ({m.id})
-                              </span>
-                            )}
-                            <span className="inline-flex items-center gap-1 rounded-md border border-[var(--border-line)] bg-[var(--surface-1)] px-2 py-0.5 text-xs font-medium text-[var(--text-muted)]">
-                              {m.role === "HOST" ? "👑 Host" : "Participant"}
-                            </span>
-                          </div>
-                          <p className="mt-1 text-xs text-[var(--text-muted)] flex flex-wrap items-center gap-x-3 gap-y-1">
-                            <span>{m.date}{m.time ? ` · ${m.time}` : ""}</span>
-                            <span>·</span>
-                            <span>Duration: {m.duration || "—"}</span>
-                            <span>·</span>
-                            <span>{m.participants ?? 1} {(m.participants ?? 1) === 1 ? "person" : "people"}</span>
-                          </p>
-                        </div>
-
-                        <div className="flex items-center gap-2 shrink-0">
-                          {hasReport ? (
-                            <Link
-                              href={`/meetings/${encodeURIComponent(m.historyId)}`}
-                              className="inline-flex items-center gap-1.5 rounded-xl border border-cyan-400/35 bg-cyan-500/12 px-3.5 py-2 text-xs font-semibold text-cyan-300 hover:bg-cyan-500/20 transition-colors"
-                            >
-                              <span>View report ✦</span>
-                            </Link>
-                          ) : (
-                            <span className="text-xs text-[var(--text-subtle)] px-2">
-                              — No summary
-                            </span>
-                          )}
-                          <button
-                            type="button"
-                            onClick={() => {
-                              const clean = userName.trim() || myAcc.name || "Member";
-                              router.push(`/room?id=${encodeURIComponent(m.id)}&name=${encodeURIComponent(clean)}`);
-                            }}
-                            className="btn-secondary px-3 py-2 text-xs"
-                          >
-                            Rejoin
-                          </button>
-                        </div>
-                      </li>
-                    );
-                  })}
-                </ul>
-              )}
-            </section>
           </div>
         </AppShell>
       </>
@@ -799,7 +885,7 @@ export default function Home() {
   }
 
   // =========================================================================
-  // PUBLIC LANDING PAGE: Live Signal Mesh + 2-Col Hero + Bento + Spaces
+  // PUBLIC LANDING PAGE: Clean Hero + Segmented Auth + Bento + Spaces
   // =========================================================================
   return (
     <div className="min-h-screen relative overflow-x-hidden text-[var(--text-primary)]">
@@ -813,7 +899,6 @@ export default function Home() {
         successFlash={successFlash}
       />
 
-      {/* Sticky Header (Single wordmark span — only ONE <h1> on the page!) */}
       <header className="sticky top-0 z-40 border-b border-[var(--border-line)] bg-[var(--surface-1)] backdrop-blur-2xl">
         <div className="max-w-6xl mx-auto h-16 px-4 sm:px-6 flex items-center justify-between gap-4">
           <a href="#" className="flex items-center gap-2.5 group">
@@ -869,14 +954,13 @@ export default function Home() {
               onClick={scrollToAuth}
               className="btn-primary h-10 px-4 text-xs sm:text-sm"
             >
-              Launch App
+              Sign In
             </button>
           </div>
         </div>
       </header>
 
       <main>
-        {/* HERO SECTION */}
         <section className="relative z-10 max-w-6xl mx-auto px-4 sm:px-6 pt-12 pb-16 lg:pt-16 lg:pb-20">
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-8 items-center">
             {/* Left Column: Copy + Unified Segmented Auth Card */}
@@ -884,7 +968,7 @@ export default function Home() {
               <div className="inline-flex items-center gap-2">
                 <SolanaNetworkBadge />
                 <span className="text-xs font-medium text-[var(--text-muted)]">
-                  · Peer WebRTC + Gemini AI
+                  · dTelecom Cloud v4 + AI Co-pilot
                 </span>
               </div>
 
@@ -896,10 +980,10 @@ export default function Home() {
               </h1>
 
               <p className="text-base sm:text-lg text-[var(--text-muted)] leading-relaxed max-w-xl">
-                Decentralized video rooms routed over dTelecom with an in-room Gemini AI co-pilot that transcribes, translates, and summarizes in English & বাংলা.
+                Decentralized video rooms and Spaces stages powered by dTelecom Cloud v4, with live Streaming STT and bilingual English & বাংলা AI summaries via OpenRouter.
               </p>
 
-              {/* Unified Auth Card with Voice Ripple Rings */}
+              {/* Unified Auth Card */}
               <div ref={authCardRef} className="relative pt-1 max-w-md">
                 <div className="voice-rings" aria-hidden="true">
                   <span />
@@ -907,15 +991,15 @@ export default function Home() {
                   <span />
                 </div>
 
-                <div className="relative z-10 dspaces-surface rounded-2xl p-5 sm:p-6 shadow-[0_24px_70px_-15px_rgba(0,0,0,0.55)]">
-                  {/* Incoming Room Invite Banner */}
+                <div className="relative z-10 dspaces-surface rounded-2xl p-5 sm:p-6 shadow-[0_24px_70px_-15px_rgba(0,0,0,0.45)]">
+                  {/* Incoming Room Invite Banner — crisp in BOTH dark & light themes */}
                   {roomId && (
-                    <div className="mb-4 rounded-xl border border-cyan-400/35 bg-cyan-500/10 px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs">
-                      <span className="text-cyan-200">
-                        Invited to join <strong className="font-mono text-cyan-300">{roomId}</strong>
+                    <div className="mb-4 rounded-xl border border-cyan-500/35 bg-cyan-500/10 px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs">
+                      <span className="text-[var(--text-primary)]">
+                        Invited to join <strong className="font-mono text-[var(--accent-cyan-text)]">{roomId}</strong>
                         {joinMode === "important" ? " (Spaces)" : ""}
                       </span>
-                      <span className="font-semibold text-cyan-300">Sign in →</span>
+                      <span className="font-semibold text-[var(--accent-cyan-text)]">Sign in →</span>
                     </div>
                   )}
 
@@ -978,8 +1062,8 @@ export default function Home() {
                         />
                       </div>
 
-                      <div className="flex items-start justify-center gap-2 rounded-xl border border-[var(--border-line)] bg-[var(--surface-2)] px-3.5 py-2.5 text-xs text-[var(--text-muted)] leading-relaxed">
-                        <svg className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                      <div className="flex items-start justify-center gap-2 rounded-xl border border-[var(--border-line)] bg-[var(--surface-2)] px-3.5 py-2.5 text-xs text-[var(--text-muted)] leading-relaxed text-left">
+                        <svg className="w-4 h-4 text-emerald-500 dark:text-emerald-400 shrink-0 mt-0.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
                           <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z" />
                         </svg>
                         <span>
@@ -1004,7 +1088,7 @@ export default function Home() {
                           placeholder="you@domain.com"
                           value={email}
                           onChange={(e) => setEmail(e.target.value)}
-                          className="w-full h-12 rounded-xl border border-[var(--border-line)] bg-[var(--surface-2)] px-4 text-sm text-[var(--text-primary)] placeholder:text-[var(--text-subtle)] focus:border-cyan-400 outline-none transition-colors"
+                          className="w-full h-12 rounded-xl border border-[var(--border-line)] bg-[var(--surface-2)] px-4 text-sm text-[var(--text-primary)] placeholder:text-[var(--text-subtle)] focus:border-cyan-500 outline-none transition-colors"
                         />
                       </div>
                       <button
@@ -1041,7 +1125,7 @@ export default function Home() {
                               setOtp("");
                               setStatusMsg("");
                             }}
-                            className="text-xs font-semibold text-cyan-400 hover:underline"
+                            className="text-xs font-semibold text-[var(--accent-cyan-text)] hover:underline"
                           >
                             Change email
                           </button>
@@ -1062,7 +1146,7 @@ export default function Home() {
                           placeholder="000000"
                           value={otp}
                           onChange={(e) => setOtp(e.target.value.replace(/\D/g, "").slice(0, 6))}
-                          className="w-full h-12 rounded-xl border border-[var(--border-line)] bg-[var(--surface-2)] px-4 text-center font-mono text-xl font-bold tracking-[0.38em] text-[var(--text-primary)] placeholder:text-[var(--text-subtle)] focus:border-cyan-400 outline-none transition-colors"
+                          className="w-full h-12 rounded-xl border border-[var(--border-line)] bg-[var(--surface-2)] px-4 text-center font-mono text-xl font-bold tracking-[0.38em] text-[var(--text-primary)] placeholder:text-[var(--text-subtle)] focus:border-cyan-500 outline-none transition-colors"
                         />
                       </div>
 
@@ -1089,9 +1173,9 @@ export default function Home() {
               <button
                 type="button"
                 onClick={() => setAboutOpen(true)}
-                className="inline-flex items-center gap-2 text-xs sm:text-sm font-semibold text-cyan-400 hover:underline underline-offset-4"
+                className="inline-flex items-center gap-2 text-xs sm:text-sm font-semibold text-[var(--accent-cyan-text)] hover:underline underline-offset-4"
               >
-                <span>New to dSpaces? Explore the full platform guide →</span>
+                <span>New to dSpaces? Explore the platform guide →</span>
               </button>
             </div>
 
@@ -1102,28 +1186,22 @@ export default function Home() {
           </div>
         </section>
 
-        {/* Trust & Infrastructure Strip */}
+        {/* Infrastructure Strip */}
         <div className="relative z-10 border-y border-[var(--border-line)] bg-[var(--surface-1)]/60 backdrop-blur-xl py-4">
           <div className="max-w-6xl mx-auto px-4 sm:px-6 flex flex-wrap items-center justify-center sm:justify-between gap-4 text-xs font-semibold uppercase tracking-[0.16em] text-[var(--text-muted)]">
-            <span>Decentralized WebRTC on dTelecom</span>
+            <span>dTelecom Cloud v4 WebRTC</span>
             <span className="hidden sm:inline text-[var(--border-strong)]">•</span>
             <span>Solana Mainnet SIWS</span>
             <span className="hidden sm:inline text-[var(--border-strong)]">•</span>
-            <span>Google Gemini Live Transcription</span>
+            <span>dTelecom Streaming STT + OpenRouter AI</span>
           </div>
         </div>
 
-        {/* Features Bento Grid */}
         <FeaturesBentoSection />
-
-        {/* Spaces Showcase */}
         <SpacesShowcaseSection onScrollToAuth={scrollToAuth} />
-
-        {/* 3-Step Workflow */}
         <HowItWorksSection />
       </main>
 
-      {/* Footer with Pause Motion Control (WCAG 2.2.2) */}
       <footer className="relative z-10 border-t border-[var(--border-line)] bg-[var(--surface-1)] backdrop-blur-2xl py-10">
         <div className="max-w-6xl mx-auto px-4 sm:px-6 flex flex-col sm:flex-row items-center justify-between gap-4">
           <div className="flex items-center gap-3">
@@ -1131,7 +1209,7 @@ export default function Home() {
               d
             </span>
             <span className="text-xs text-[var(--text-muted)]">
-              <strong className="text-[var(--text-primary)]">dSpaces</strong> · Built for sovereign Web3 & AI-assisted conversations
+              <strong className="text-[var(--text-primary)]">dSpaces</strong> · Powered by dTelecom Cloud v4 & OpenRouter AI
             </span>
           </div>
 
@@ -1143,13 +1221,22 @@ export default function Home() {
             >
               {motionPaused ? "Play background motion" : "Pause background motion"}
             </button>
-            <button
-              type="button"
-              onClick={() => setAboutOpen(true)}
+            <a
+              href="https://dtelecom.org/"
+              target="_blank"
+              rel="noopener noreferrer"
               className="hover:text-[var(--text-primary)] transition-colors px-2 py-1"
             >
-              About & Contact
-            </button>
+              dTelecom
+            </a>
+            <a
+              href="https://docs.dtelecom.org/"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="hover:text-[var(--text-primary)] transition-colors px-2 py-1"
+            >
+              Docs
+            </a>
             <a
               href="https://x.com/alr80171"
               target="_blank"
@@ -1159,7 +1246,7 @@ export default function Home() {
               X / Twitter
             </a>
             <a
-              href="https://github.com/jubayir-hub-69"
+              href="https://github.com/jubayir-hub-69/dspaces"
               target="_blank"
               rel="noopener noreferrer"
               className="hover:text-[var(--text-primary)] transition-colors px-2 py-1"

@@ -18,19 +18,22 @@ import { SolflareWalletAdapter } from "@solana/wallet-adapter-solflare";
 import { BackpackWalletAdapter } from "@solana/wallet-adapter-backpack";
 import { clusterApiUrl } from "@solana/web3.js";
 import type { SolanaSignInInput, SolanaSignInOutput } from "@solana/wallet-standard-features";
-import { createSignInMessageText, verifySignIn } from "@solana/wallet-standard-util";
-import { buildClientSignInInput, serializeSignInOutput } from "../lib/siws";
+import { createSignInMessageText } from "@solana/wallet-standard-util";
+import { serializeSignInOutput } from "../lib/siws";
+import { useToast } from "./ToastProvider";
 
 import "@solana/wallet-adapter-react-ui/styles.css";
 
 type SiwsAuthValue = {
   authenticated: boolean;
   authenticating: boolean;
+  verifiedAccount: any | null;
 };
 
 const SiwsAuthContext = createContext<SiwsAuthValue>({
   authenticated: false,
   authenticating: false,
+  verifiedAccount: null,
 });
 
 export function useSiwsAuth() {
@@ -40,47 +43,53 @@ export function useSiwsAuth() {
 async function fetchSignInInput(): Promise<SolanaSignInInput> {
   const domain = window.location.host;
   const uri = window.location.origin;
-  try {
-    const res = await fetch(`/api/siws?domain=${encodeURIComponent(domain)}&uri=${encodeURIComponent(uri)}`);
-    const data = (await res.json()) as { input?: SolanaSignInInput };
-    if (data.input?.nonce) return data.input;
-  } catch {
-    // Fall through to a client-generated payload if the nonce endpoint is unreachable.
+  const res = await fetch(
+    `/api/siws?domain=${encodeURIComponent(domain)}&uri=${encodeURIComponent(uri)}`,
+    { cache: "no-store" }
+  );
+  const data = (await res.json()) as { success?: boolean; input?: SolanaSignInInput; error?: string };
+  if (!res.ok || !data.input?.nonce) {
+    throw new Error(data.error || "Could not start wallet sign-in challenge.");
   }
-  return buildClientSignInInput(crypto.randomUUID().replace(/-/g, "").slice(0, 16), domain, uri);
+  return data.input;
 }
 
 async function verifySiws(input: SolanaSignInInput, output: SolanaSignInOutput) {
   const serialized = serializeSignInOutput(output);
-  try {
-    const res = await fetch("/api/siws", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ input, output: serialized }),
-    });
-    const data = (await res.json()) as { success?: boolean; error?: string };
-    if (res.ok && data.success) return;
-    if (res.status >= 500 && verifySignIn(input, output)) return;
+  const res = await fetch("/api/siws", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ input, output: serialized }),
+  });
+  const data = (await res.json()) as { success?: boolean; error?: string; account?: any };
+  if (!res.ok || !data.success) {
     throw new Error(data.error || "Sign-In With Solana verification failed.");
-  } catch (error) {
-    if (error instanceof TypeError && verifySignIn(input, output)) return;
-    throw error;
   }
+  return data.account || null;
 }
 
-function WalletModalMainnetBadge() {
+function WalletModalEnhancer() {
   useEffect(() => {
-    const inject = () => {
+    const enhance = () => {
       const title = document.querySelector(".wallet-adapter-modal-title");
-      if (!title || title.querySelector("[data-dspaces-mainnet]")) return;
-      const badge = document.createElement("span");
-      badge.setAttribute("data-dspaces-mainnet", "true");
-      badge.className = "dspaces-wallet-mainnet";
-      badge.innerHTML = `<span class="dspaces-wallet-mainnet-dot" aria-hidden="true"></span>Mainnet`;
-      title.appendChild(badge);
+      if (title && !title.querySelector("[data-dspaces-mainnet]")) {
+        const badge = document.createElement("span");
+        badge.setAttribute("data-dspaces-mainnet", "true");
+        badge.className = "dspaces-wallet-mainnet";
+        const dot = document.createElement("span");
+        dot.className = "dspaces-wallet-mainnet-dot";
+        dot.setAttribute("aria-hidden", "true");
+        badge.appendChild(dot);
+        badge.appendChild(document.createTextNode("Mainnet"));
+        title.appendChild(badge);
+      }
+      const closeBtn = document.querySelector(".wallet-adapter-modal-button-close");
+      if (closeBtn && !closeBtn.getAttribute("aria-label")) {
+        closeBtn.setAttribute("aria-label", "Close wallet selector");
+      }
     };
-    inject();
-    const observer = new MutationObserver(inject);
+    enhance();
+    const observer = new MutationObserver(enhance);
     observer.observe(document.body, { childList: true, subtree: true });
     return () => observer.disconnect();
   }, []);
@@ -89,8 +98,10 @@ function WalletModalMainnetBadge() {
 
 function SiwsAuthGate({ children }: { children: ReactNode }) {
   const { connected, publicKey, signMessage, disconnect } = useWallet();
+  const { toast } = useToast();
   const [authenticated, setAuthenticated] = useState(false);
   const [authenticating, setAuthenticating] = useState(false);
+  const [verifiedAccount, setVerifiedAccount] = useState<any | null>(null);
   const pendingRef = useRef(false);
   const signedAddressRef = useRef<string | null>(null);
 
@@ -102,6 +113,7 @@ function SiwsAuthGate({ children }: { children: ReactNode }) {
       signedAddressRef.current = null;
       setAuthenticated(false);
       setAuthenticating(false);
+      setVerifiedAccount(null);
       return;
     }
     if (signedAddressRef.current === address) {
@@ -146,12 +158,18 @@ function SiwsAuthGate({ children }: { children: ReactNode }) {
           signature,
           signatureType: "ed25519",
         };
-        await verifySiws(signedInput, output);
+        const account = await verifySiws(signedInput, output);
         signedAddressRef.current = address;
+        setVerifiedAccount(account);
         setAuthenticated(true);
-      } catch {
+      } catch (err: unknown) {
         signedAddressRef.current = null;
         setAuthenticated(false);
+        setVerifiedAccount(null);
+        const msg = err instanceof Error ? err.message : "";
+        if (msg && !/reject|cancel/i.test(msg)) {
+          toast(msg, "error");
+        }
         try {
           await disconnect();
         } catch {
@@ -162,16 +180,16 @@ function SiwsAuthGate({ children }: { children: ReactNode }) {
         setAuthenticating(false);
       }
     })();
-  }, [address, connected, disconnect, publicKey, signMessage]);
+  }, [address, connected, disconnect, publicKey, signMessage, toast]);
 
   const value = useMemo(
-    () => ({ authenticated, authenticating }),
-    [authenticated, authenticating]
+    () => ({ authenticated, authenticating, verifiedAccount }),
+    [authenticated, authenticating, verifiedAccount]
   );
 
   return (
     <SiwsAuthContext.Provider value={value}>
-      <WalletModalMainnetBadge />
+      <WalletModalEnhancer />
       {children}
     </SiwsAuthContext.Provider>
   );

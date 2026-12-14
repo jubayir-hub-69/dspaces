@@ -6,10 +6,15 @@ import type { Participant } from "@dtelecom/livekit-client";
 import { CHAT_TOPIC, type RoomChatMessage } from "../lib/types";
 
 function messageKey(identity: string, message: string, timestamp: number) {
-  return `${timestamp}:${identity}:${message}`;
+  return `${Math.floor(timestamp / 2000)}:${identity}:${message}`;
 }
 
-export function usePersistentChat(roomId: string, token: string): IUseChat {
+/**
+ * Persistent room chat hook.
+ * Only the sender persists their outgoing message via POST /api/room-chat (avoiding
+ * N-way concurrent KV overwrites when every receiver wrote the same DataChannel packet).
+ */
+export function usePersistentChat(roomId: string, roomAuthToken: string): IUseChat {
   const chat = useChat();
   const room = useRoomContext();
   const restoredRef = useRef(false);
@@ -17,7 +22,7 @@ export function usePersistentChat(roomId: string, token: string): IUseChat {
 
   const persist = useCallback(
     async (msg: Pick<RoomChatMessage, "identity" | "name" | "message" | "timestamp">) => {
-      if (!roomId || !token || !msg.message?.trim()) return;
+      if (!roomId || !roomAuthToken || !msg.message?.trim()) return;
       const key = messageKey(msg.identity, msg.message, msg.timestamp);
       if (seenRef.current.has(key)) return;
       seenRef.current.add(key);
@@ -26,7 +31,7 @@ export function usePersistentChat(roomId: string, token: string): IUseChat {
           method: "POST",
           headers: {
             "Content-Type": "application/json",
-            Authorization: `Bearer ${token}`,
+            Authorization: `Bearer ${roomAuthToken}`,
           },
           body: JSON.stringify({ room: roomId, ...msg }),
         });
@@ -34,16 +39,17 @@ export function usePersistentChat(roomId: string, token: string): IUseChat {
         seenRef.current.delete(key);
       }
     },
-    [roomId, token]
+    [roomId, roomAuthToken]
   );
 
   useEffect(() => {
-    if (!roomId || !token || restoredRef.current || !chat.addLocalMessage) return;
+    if (!roomId || !roomAuthToken || restoredRef.current || !chat.addLocalMessage) return;
     let cancelled = false;
     (async () => {
       try {
         const res = await fetch(`/api/room-chat?room=${encodeURIComponent(roomId)}`, {
-          headers: { Authorization: `Bearer ${token}` },
+          headers: { Authorization: `Bearer ${roomAuthToken}` },
+          cache: "no-store",
         });
         const data = (await res.json()) as { messages?: RoomChatMessage[] };
         if (cancelled || !Array.isArray(data.messages)) {
@@ -68,7 +74,7 @@ export function usePersistentChat(roomId: string, token: string): IUseChat {
     return () => {
       cancelled = true;
     };
-  }, [chat.addLocalMessage, roomId, token]);
+  }, [chat.addLocalMessage, roomId, roomAuthToken]);
 
   const send = useCallback(
     async (message: string) => {
@@ -84,38 +90,6 @@ export function usePersistentChat(roomId: string, token: string): IUseChat {
     },
     [chat, persist, room]
   );
-
-  useEffect(() => {
-    if (!room) return;
-    const handleData = (
-      payload: Uint8Array,
-      participant?: { identity?: string; name?: string },
-      _kind?: unknown,
-      topic?: string
-    ) => {
-      if (topic && topic !== CHAT_TOPIC) return;
-      try {
-        const parsed = JSON.parse(new TextDecoder().decode(payload)) as {
-          message?: string;
-          timestamp?: number;
-          type?: string;
-        };
-        if (!parsed.message || parsed.type === "transcription") return;
-        void persist({
-          identity: participant?.identity || room.localParticipant?.identity || "unknown",
-          name: participant?.name || participant?.identity || "Guest",
-          message: parsed.message,
-          timestamp: parsed.timestamp || Date.now(),
-        });
-      } catch {
-        // Ignore unrelated data packets.
-      }
-    };
-    room.on("dataReceived", handleData);
-    return () => {
-      room.off("dataReceived", handleData);
-    };
-  }, [persist, room]);
 
   return {
     ...chat,

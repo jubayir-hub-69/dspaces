@@ -6,7 +6,6 @@ import {
   ControlBar,
   LayoutContextProvider,
   ParticipantLoop,
-  RoomAudioRenderer,
   VideoTrack,
   useCreateLayoutContext,
   useParticipantContext,
@@ -486,7 +485,6 @@ export function ImportantMeetingStage({
             <IdentifiedChatEntry />
           </Chat>
         </LayoutContextProvider>
-        <RoomAudioRenderer />
       </div>
     </StageActionsContext.Provider>
   );

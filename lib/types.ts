@@ -11,6 +11,7 @@ export type ParticipantMeta = {
   role: MeetingRole;
   isCoHost: boolean;
   avatar?: string;
+  userId?: string;
 };
 
 export type TranscriptSegment = {
@@ -29,7 +30,10 @@ export type RoomChatMessage = {
 };
 
 export type RoomState = {
+  /** Stable authenticated user ID (uid) of the room creator/host. */
   hostId: string;
+  /** Display name of the room host (for UI display only, never sole authorization). */
+  hostName?: string;
   mode: RoomMode;
   coHosts: string[];
   speakers: string[];
@@ -38,12 +42,36 @@ export type RoomState = {
   transcriptSegments: TranscriptSegment[];
   chatMessages: RoomChatMessage[];
   agentActive: boolean;
+  agentUpdatedAt?: number;
   createdAt: number;
 };
 
+export function sanitizeAvatarUrl(url?: string | null): string {
+  if (!url || typeof url !== "string") return "";
+  const trimmed = url.trim();
+  if (!trimmed || trimmed.length > 500_000) return "";
+  // Strictly disallow quotes, angle brackets, or whitespace that could break attributes.
+  if (/["'<>\\\s]/.test(trimmed)) return "";
+  if (/^data:image\/(?:png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=]+$/i.test(trimmed)) {
+    return trimmed;
+  }
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === "https:" || parsed.protocol === "http:") {
+      return parsed.toString();
+    }
+  } catch {
+    return "";
+  }
+  return "";
+}
+
 export function parseParticipantMeta(raw?: string | null): ParticipantMeta {
   try {
-    const parsed = JSON.parse(raw || "{}") as Partial<ParticipantMeta> & { isCoHost?: boolean; role?: string };
+    const parsed = JSON.parse(raw || "{}") as Partial<ParticipantMeta> & {
+      isCoHost?: boolean;
+      role?: string;
+    };
     const isCoHost = parsed.isCoHost === true || parsed.role === "cohost";
     const role = parsed.role;
     const valid: MeetingRole[] = ["host", "guest", "supreme_host", "cohost", "speaker", "listener"];
@@ -51,11 +79,12 @@ export function parseParticipantMeta(raw?: string | null): ParticipantMeta {
       ? (role as MeetingRole)
       : isCoHost
         ? "cohost"
-        : "listener";
+        : "guest";
     return {
       role: safeRole,
       isCoHost,
-      avatar: typeof parsed.avatar === "string" ? parsed.avatar : undefined,
+      avatar: sanitizeAvatarUrl(parsed.avatar) || undefined,
+      userId: typeof parsed.userId === "string" ? parsed.userId : undefined,
     };
   } catch {
     return { role: "guest", isCoHost: false };
@@ -63,10 +92,14 @@ export function parseParticipantMeta(raw?: string | null): ParticipantMeta {
 }
 
 export function serializeParticipantMeta(meta: ParticipantMeta): string {
+  const safeAvatar = sanitizeAvatarUrl(meta.avatar);
+  // Keep LiveKit JWT metadata compact (< 4KB); oversized avatars sync via /api/sync-avatar.
+  const compactAvatar = safeAvatar.length <= 2048 ? safeAvatar : "";
   return JSON.stringify({
     role: meta.role,
     isCoHost: meta.isCoHost === true,
-    avatar: meta.avatar || "",
+    avatar: compactAvatar,
+    ...(meta.userId ? { userId: meta.userId } : {}),
   });
 }
 

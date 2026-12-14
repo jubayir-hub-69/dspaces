@@ -25,7 +25,6 @@ export async function POST(req: Request) {
   try {
     const body = (await req.json()) as {
       room?: string;
-      identity?: string;
       name?: string;
       message?: string;
       timestamp?: number;
@@ -37,15 +36,14 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: "room and bearer token are required" }, { status: 400 });
     }
     const participant = verifyRoomParticipant(token, room);
-    const message = (body.message || "").trim();
+    const message = (body.message || "").trim().slice(0, 2000);
     if (!message) {
       return NextResponse.json({ error: "message is required" }, { status: 400 });
     }
-    const identity = (body.identity || participant.identity || "").trim();
     const messages = await appendChatMessage(room, {
       id: body.id,
-      identity,
-      name: (body.name || identity).trim(),
+      identity: participant.identity,
+      name: (body.name || participant.name || participant.identity).trim().slice(0, 64),
       message,
       timestamp: typeof body.timestamp === "number" ? body.timestamp : Date.now(),
     });

@@ -20,9 +20,9 @@ const features = [
     ),
   },
   {
-    title: "Gemini AI Co-pilot & Translation",
-    body: "Live room transcription, native-script restoration (বাংলা / English / हिन्दी), in-call Q&A, and bilingual summaries.",
-    accent: "text-cyan-400 bg-cyan-500/10 border-cyan-400/20",
+    title: "Live Streaming STT & OpenRouter AI",
+    body: "Real-time dTelecom Cloud speech-to-text (~100 languages), native-script restoration (বাংলা / English / हिन्दी), live Q&A, and bilingual summaries via OpenRouter.",
+    accent: "text-cyan-500 bg-cyan-500/10 border-cyan-500/25",
     icon: (
       <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
         <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M5 3v4M3 5h4M6 17v4m-2-2h4m5-16l2.286 6.857L21 12l-5.714 2.143L13 21l-2.286-6.857L5 12l5.714-2.143L13 3z" />
@@ -30,9 +30,9 @@ const features = [
     ),
   },
   {
-    title: "dTelecom Peer SFU Network",
-    body: "Real-time audio and video are routed across dTelecom's decentralized SFU infrastructure for resilient low-latency calls.",
-    accent: "text-violet-400 bg-violet-500/10 border-violet-400/20",
+    title: "dTelecom Cloud v4 SFU Network",
+    body: "Real-time audio and video are routed across dTelecom Cloud's decentralized SFU infrastructure with automatic multi-node failover.",
+    accent: "text-violet-500 bg-violet-500/10 border-violet-500/25",
     icon: (
       <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
         <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M21 12a9 9 0 01-9 9m9-9a9 9 0 00-9-9m9 9H3m9 9a9 9 0 01-9-9m9 9c1.657 0 3-4.03 3-9s-1.343-9-3-9m0 18c-1.657 0-3-4.03-3-9s1.343-9 3-9m-9 9a9 9 0 019-9" />
@@ -171,7 +171,7 @@ export function AboutDspacesModal({ open, onClose }: AboutDspacesModalProps) {
               </span>
             </h1>
             <p className="mt-1.5 text-sm text-[var(--text-muted)] max-w-xl leading-relaxed">
-              Peer-routed Web3 video rooms with Solana SIWS identity, host-moderated Spaces stages, and a live Gemini AI co-pilot.
+              Peer-routed Web3 video rooms on dTelecom Cloud v4 with Solana SIWS identity, Spaces stages, live Streaming STT, and OpenRouter AI recaps.
             </p>
           </div>
           <form method="dialog">
@@ -232,10 +232,10 @@ export function AboutDspacesModal({ open, onClose }: AboutDspacesModalProps) {
             </ol>
           </section>
 
-          <section className="rounded-xl border border-cyan-400/20 bg-cyan-500/[0.06] p-4">
-            <h2 className="text-sm font-semibold text-cyan-300 mb-1">Privacy & Transparency</h2>
+          <section className="rounded-xl border border-cyan-500/25 bg-cyan-500/[0.06] p-4">
+            <h2 className="text-sm font-semibold text-[var(--accent-cyan-text)] mb-1">Privacy & Transparency</h2>
             <p className="text-xs sm:text-sm leading-relaxed text-[var(--text-muted)]">
-              Camera, microphone, and screen sharing stay strictly under your control. Whenever the Gemini transcription agent is active, a live status indicator appears in the room top bar for every participant.
+              Camera, microphone, and screen sharing stay strictly under your control. Whenever live transcription is active, a clear indicator appears in the room header for participants.
             </p>
           </section>
 

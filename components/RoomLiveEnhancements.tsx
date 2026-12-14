@@ -8,7 +8,14 @@ import {
   useRoomContext,
 } from "@dtelecom/components-react";
 import { Track } from "@dtelecom/livekit-client";
-import { isAiAgent, isHostRole, isManagerRole, parseParticipantMeta } from "../lib/types";
+import {
+  isAiAgent,
+  isHostRole,
+  isManagerRole,
+  parseParticipantMeta,
+  TRANSCRIPT_TOPIC,
+  type TranscriptSegment,
+} from "../lib/types";
 import { kickParticipant, muteParticipant } from "../lib/moderation-client";
 
 const REACTION_TOPIC = "dspaces-reactions";
@@ -43,6 +50,11 @@ type RoomLiveBridgeProps = {
     mute: (identity: string) => Promise<void>;
     kick: (identity: string) => Promise<void>;
   } | null>;
+  onRoomHelpersRef?: React.MutableRefObject<{
+    collectAudioTracks: () => MediaStreamTrack[];
+    broadcastTranscript: (segment: TranscriptSegment) => void;
+    getActiveSpeakerName: () => string;
+  } | null>;
   showDynamicToast: (msg: string) => void;
 };
 
@@ -55,6 +67,7 @@ export const RoomLiveBridge = memo(function RoomLiveBridge({
   onPeopleChange,
   onSendReactionRef,
   onModerationRef,
+  onRoomHelpersRef,
   showDynamicToast,
 }: RoomLiveBridgeProps) {
   const room = useRoomContext();
@@ -77,6 +90,7 @@ export const RoomLiveBridge = memo(function RoomLiveBridge({
   }, []);
 
   const { send: sendReactionPacket } = useDataChannel(REACTION_TOPIC);
+  const { send: sendTranscriptPacket } = useDataChannel(TRANSCRIPT_TOPIC);
 
   const sendReaction = useCallback(
     (emoji: string) => {
@@ -104,11 +118,61 @@ export const RoomLiveBridge = memo(function RoomLiveBridge({
     };
   }, [onSendReactionRef, sendReaction]);
 
-  // Listen for incoming reactions over data channel
+  // Expose live audio track collector + DataChannel transcript broadcaster for dTelecom Cloud STT
+  useEffect(() => {
+    if (!room || !onRoomHelpersRef) return;
+    onRoomHelpersRef.current = {
+      collectAudioTracks: () => {
+        const tracks: MediaStreamTrack[] = [];
+        const localMic = room.localParticipant.getTrack(Track.Source.Microphone);
+        if (localMic?.track?.mediaStreamTrack?.readyState === "live") {
+          tracks.push(localMic.track.mediaStreamTrack);
+        }
+        room.participants.forEach((p) => {
+          if (isAiAgent(p)) return;
+          const remoteMic = p.getTrack(Track.Source.Microphone);
+          if (remoteMic?.track?.mediaStreamTrack?.readyState === "live") {
+            tracks.push(remoteMic.track.mediaStreamTrack);
+          }
+        });
+        return tracks;
+      },
+      broadcastTranscript: (segment: TranscriptSegment) => {
+        try {
+          const payload = new TextEncoder().encode(
+            JSON.stringify({
+              type: "transcript",
+              speaker: segment.speaker,
+              text: segment.text,
+              at: segment.at,
+              isFinal: true,
+            })
+          );
+          sendTranscriptPacket(payload, { reliable: true } as Record<string, unknown>);
+        } catch {
+          // Non-fatal; durable transcript route also stores the segment.
+        }
+      },
+      getActiveSpeakerName: () => {
+        const active = room.activeSpeakers.find((p) => !isAiAgent(p));
+        if (active) {
+          return (active.name || active.identity || "Participant").replace(/\s*\(You\)\s*$/i, "").trim();
+        }
+        return (room.localParticipant.name || room.localParticipant.identity || "Speaker")
+          .replace(/\s*\(You\)\s*$/i, "")
+          .trim();
+      },
+    };
+    return () => {
+      onRoomHelpersRef.current = null;
+    };
+  }, [onRoomHelpersRef, room, sendTranscriptPacket]);
+
+  // Listen for incoming reactions over data channel (strict topic match)
   useEffect(() => {
     if (!room) return;
     const onData = (payload: Uint8Array, _p?: unknown, _kind?: unknown, topic?: string) => {
-      if (topic && topic !== REACTION_TOPIC) return;
+      if (topic !== REACTION_TOPIC) return;
       try {
         const msg = JSON.parse(new TextDecoder().decode(payload)) as {
           type?: string;
@@ -177,11 +241,12 @@ export const RoomLiveBridge = memo(function RoomLiveBridge({
           trackSid: audio?.trackSid,
           type: "audio",
         });
-        toastRef.current(`Muted ${identity}`);
+        toastRef.current(`Muted ${p?.name || identity}`);
       },
       kick: async (identity: string) => {
+        const p = room.getParticipantByIdentity(identity);
         await kickParticipant({ room: roomId, identity, token, serverUrl });
-        toastRef.current(`Removed ${identity} from the room`);
+        toastRef.current(`Removed ${p?.name || identity} from the room`);
       },
     };
     return () => {
@@ -196,12 +261,7 @@ export const RoomLiveBridge = memo(function RoomLiveBridge({
       if (e.metaKey || e.ctrlKey || e.altKey || e.isComposing) return;
       const el = document.activeElement as HTMLElement | null;
       const tag = el?.tagName;
-      if (
-        tag === "INPUT" ||
-        tag === "TEXTAREA" ||
-        tag === "SELECT" ||
-        el?.isContentEditable
-      ) {
+      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || el?.isContentEditable) {
         return;
       }
 

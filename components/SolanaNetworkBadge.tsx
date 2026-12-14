@@ -11,7 +11,7 @@ export function SolanaNetworkBadge({
 }) {
   return (
     <span
-      className={`inline-flex items-center gap-1.5 rounded-full border border-emerald-400/35 bg-emerald-500/12 px-2.5 py-1 text-xs font-semibold tracking-wide text-emerald-400 ${className}`}
+      className={`inline-flex items-center gap-1.5 rounded-full border border-emerald-500/35 bg-emerald-500/12 px-2.5 py-1 text-xs font-semibold tracking-wide text-emerald-600 dark:text-emerald-400 ${className}`}
     >
       <span className="relative flex h-2 w-2 shrink-0" aria-hidden="true">
         <span className="absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-60 motion-safe:animate-ping" />

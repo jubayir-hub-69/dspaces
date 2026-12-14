@@ -1,6 +1,7 @@
-import { isKvConfigured, kvGet, kvSet } from "./kv";
+import { kvGet, kvSet } from "./kv";
 import {
   formatGroupedTranscript,
+  sanitizeAvatarUrl,
   type MeetingRole,
   type RoomChatMessage,
   type RoomMode,
@@ -8,15 +9,23 @@ import {
   type TranscriptSegment,
 } from "./types";
 
-const AVATARS_KEY = "dspaces_avatars";
+const ROOM_TTL_SECONDS = 60 * 60 * 24 * 7; // 7 days
+const MAX_CHAT_MESSAGES = 200;
+const MAX_TRANSCRIPT_SEGMENTS = 500;
+const STALE_AGENT_MS = 6 * 60 * 1000; // Auto-recover stale agentActive flag after 6 min
 
 function roomKey(room: string) {
   return `dspaces_room_${room}`;
 }
 
-function emptyRoom(hostId: string, mode: RoomMode): RoomState {
+function avatarKey(userKey: string) {
+  return `dspaces_avatar_${userKey.replace(/[^a-zA-Z0-9._-]/g, "_")}`;
+}
+
+function emptyRoom(hostId: string, mode: RoomMode, hostName?: string): RoomState {
   return {
     hostId,
+    hostName,
     mode,
     coHosts: [],
     speakers: [],
@@ -30,24 +39,30 @@ function emptyRoom(hostId: string, mode: RoomMode): RoomState {
 }
 
 export async function getRoomState(room: string): Promise<RoomState | null> {
-  if (!isKvConfigured()) return null;
-  return kvGet<RoomState>(roomKey(room));
-}
-
-export async function saveRoomState(room: string, state: RoomState): Promise<RoomState> {
-  if (!isKvConfigured()) {
-    throw new Error("DB not connected");
+  const state = await kvGet<RoomState>(roomKey(room));
+  if (!state) return null;
+  if (state.agentActive && state.agentUpdatedAt && Date.now() - state.agentUpdatedAt > STALE_AGENT_MS) {
+    state.agentActive = false;
   }
-  await kvSet(roomKey(room), state);
   return state;
 }
 
-export async function createRoomState(room: string, hostId: string, mode: RoomMode): Promise<RoomState> {
+export async function saveRoomState(room: string, state: RoomState): Promise<RoomState> {
+  await kvSet(roomKey(room), state, ROOM_TTL_SECONDS);
+  return state;
+}
+
+export async function createRoomState(
+  room: string,
+  hostId: string,
+  mode: RoomMode,
+  hostName?: string
+): Promise<RoomState> {
   const existing = await getRoomState(room);
   if (existing?.hostId) {
     return existing;
   }
-  return saveRoomState(room, emptyRoom(hostId, mode));
+  return saveRoomState(room, emptyRoom(hostId, mode, hostName));
 }
 
 export async function updateRoomState(
@@ -59,20 +74,17 @@ export async function updateRoomState(
   return saveRoomState(room, next);
 }
 
-export async function getGlobalAvatars(): Promise<Record<string, string>> {
-  if (!isKvConfigured()) return {};
-  return (await kvGet<Record<string, string>>(AVATARS_KEY)) || {};
+export async function getUserAvatar(userKey: string): Promise<string> {
+  if (!userKey) return "";
+  const val = await kvGet<string>(avatarKey(userKey));
+  return sanitizeAvatarUrl(val);
 }
 
-export async function upsertGlobalAvatar(name: string, avatar: string): Promise<Record<string, string>> {
-  const avatars = await getGlobalAvatars();
-  if (name && avatar) {
-    avatars[name] = avatar;
-    if (isKvConfigured()) {
-      await kvSet(AVATARS_KEY, avatars);
-    }
-  }
-  return avatars;
+export async function setUserAvatar(userKey: string, avatar: string): Promise<string> {
+  const safe = sanitizeAvatarUrl(avatar);
+  if (!userKey) return "";
+  await kvSet(avatarKey(userKey), safe);
+  return safe;
 }
 
 export function isRoomHost(state: RoomState | null, identity: string): boolean {
@@ -87,7 +99,11 @@ export function isRoomManager(state: RoomState | null, identity: string): boolea
   return isRoomHost(state, identity) || isRoomCoHost(state, identity);
 }
 
-export function roleForParticipant(state: RoomState | null, identity: string, important: boolean): MeetingRole {
+export function roleForParticipant(
+  state: RoomState | null,
+  identity: string,
+  important: boolean
+): MeetingRole {
   if (!state) return important ? "listener" : "guest";
   if (state.hostId === identity) return important ? "supreme_host" : "host";
   if (state.coHosts.includes(identity)) return "cohost";
@@ -97,19 +113,21 @@ export function roleForParticipant(state: RoomState | null, identity: string, im
   return "guest";
 }
 
-export async function appendTranscript(room: string, segment: TranscriptSegment): Promise<RoomState | null> {
-  const current = (await getRoomState(room)) || emptyRoom("", "standard");
-  const segments = [...(current.transcriptSegments || []), segment].slice(-400);
-  const transcript = formatGroupedTranscript(segments);
-  try {
-    return await saveRoomState(room, { ...current, transcript, transcriptSegments: segments });
-  } catch (error) {
-    console.error("[STT] failed to persist transcript", error);
+export async function appendTranscript(room: string, segment: TranscriptSegment): Promise<RoomState> {
+  return updateRoomState(room, (current) => {
+    const existing = current.transcriptSegments || [];
+    const duplicate = existing.some(
+      (s) =>
+        s.speaker === segment.speaker &&
+        s.text === segment.text &&
+        Math.abs(s.at - segment.at) < 3000
+    );
+    if (duplicate) return current;
+    const segments = [...existing, segment].slice(-MAX_TRANSCRIPT_SEGMENTS);
+    const transcript = formatGroupedTranscript(segments);
     return { ...current, transcript, transcriptSegments: segments };
-  }
+  });
 }
-
-const MAX_CHAT_MESSAGES = 200;
 
 export function chatMessageKey(msg: Pick<RoomChatMessage, "identity" | "message" | "timestamp">) {
   return `${msg.timestamp}:${msg.identity}:${msg.message}`;
@@ -127,7 +145,16 @@ export async function appendChatMessage(
   const state = await updateRoomState(room, (current) => {
     const existing = current.chatMessages || [];
     const key = chatMessageKey(incoming);
-    if (existing.some((msg) => chatMessageKey(msg) === key || (incoming.id && msg.id === incoming.id))) {
+    if (
+      existing.some(
+        (msg) =>
+          chatMessageKey(msg) === key ||
+          (incoming.id && msg.id === incoming.id) ||
+          (msg.identity === incoming.identity &&
+            msg.message === incoming.message &&
+            Math.abs(msg.timestamp - incoming.timestamp) < 2500)
+      )
+    ) {
       return current;
     }
     const next: RoomChatMessage = {

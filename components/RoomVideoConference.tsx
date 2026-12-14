@@ -8,7 +8,6 @@ import {
   FocusLayout,
   FocusLayoutContainer,
   LayoutContextProvider,
-  RoomAudioRenderer,
   ConnectionStateToast,
   useTracks,
   usePinnedTracks,
@@ -194,7 +193,6 @@ export function RoomVideoConference({
           </Chat>
         </div>
       </LayoutContextProvider>
-      <RoomAudioRenderer />
       <ConnectionStateToast />
     </div>
   );

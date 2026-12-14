@@ -26,6 +26,10 @@
   --status-live: #34d399;
   --status-spaces: #f59e0b;
   --status-danger: #f43f5e;
+  --hover-tint: rgba(255, 255, 255, 0.06);
+  --accent-cyan-text: #67e8f9;
+  --accent-amber-text: #fcd34d;
+  --accent-violet-text: #c4b5fd;
 }
 
 :root:has(> head > meta[name="color-scheme"][content="dark"]) {
@@ -37,15 +41,19 @@ html.theme-light {
   color-scheme: light;
   --bg-base: #f8fafc;
   --bg-elevated: #ffffff;
-  --surface-1: rgba(255, 255, 255, 0.88);
+  --surface-1: rgba(255, 255, 255, 0.92);
   --surface-1-solid: #ffffff;
-  --surface-2: rgba(241, 245, 249, 0.92);
+  --surface-2: rgba(241, 245, 249, 0.95);
   --surface-2-solid: #f1f5f9;
-  --border-line: rgba(15, 23, 42, 0.09);
-  --border-strong: rgba(15, 23, 42, 0.18);
+  --border-line: rgba(15, 23, 42, 0.1);
+  --border-strong: rgba(15, 23, 42, 0.2);
   --text-primary: #0f172a;
   --text-muted: #475569;
   --text-subtle: #64748b;
+  --hover-tint: rgba(15, 23, 42, 0.05);
+  --accent-cyan-text: #0e7490;
+  --accent-amber-text: #b45309;
+  --accent-violet-text: #6d28d9;
 }
 
 html,
@@ -472,23 +480,23 @@ html.theme-light .bg-aurora::after {
 }
 
 /* =========================================================
-   7. Solana Wallet Adapter Overrides (Brand Unified)
+   7. Solana Wallet Adapter Overrides (Dark + Light Theme Aware)
    ========================================================= */
 .wallet-adapter-modal-wrapper {
-  background: rgba(5, 6, 15, 0.78) !important;
-  backdrop-filter: blur(16px);
+  background: rgba(5, 6, 15, 0.68) !important;
+  backdrop-filter: blur(14px);
 }
 
 .wallet-adapter-modal {
-  background: #0e1019 !important;
-  color: #f1f5f9 !important;
-  border: 1px solid rgba(255, 255, 255, 0.1) !important;
+  background: var(--surface-1-solid) !important;
+  color: var(--text-primary) !important;
+  border: 1px solid var(--border-strong) !important;
   border-radius: 1rem !important;
-  box-shadow: 0 24px 80px rgba(0, 0, 0, 0.6), 0 0 40px rgba(124, 92, 255, 0.12) !important;
+  box-shadow: 0 24px 80px rgba(0, 0, 0, 0.35), 0 0 40px rgba(124, 92, 255, 0.12) !important;
 }
 
 .wallet-adapter-modal-title {
-  color: #f1f5f9 !important;
+  color: var(--text-primary) !important;
   font-family: var(--font-display), inherit !important;
   font-weight: 700 !important;
   display: flex !important;
@@ -505,8 +513,8 @@ html.theme-light .bg-aurora::after {
   padding: 0.2rem 0.65rem 0.2rem 1.15rem;
   border-radius: 999px;
   border: 1px solid rgba(52, 211, 153, 0.35);
-  background: rgba(16, 185, 129, 0.12);
-  color: #6ee7b7;
+  background: rgba(16, 185, 129, 0.14);
+  color: #10b981;
   font-size: 12px;
   font-weight: 700;
   letter-spacing: 0.08em;
@@ -526,8 +534,8 @@ html.theme-light .bg-aurora::after {
   padding: 0.2rem 0.65rem;
   border-radius: 999px;
   border: 1px solid rgba(52, 211, 153, 0.35);
-  background: rgba(16, 185, 129, 0.12);
-  color: #6ee7b7;
+  background: rgba(16, 185, 129, 0.14);
+  color: #10b981;
   font-size: 12px;
   font-weight: 700;
   letter-spacing: 0.08em;
@@ -551,24 +559,24 @@ html.theme-light .bg-aurora::after {
 }
 
 .wallet-adapter-modal-list .wallet-adapter-button {
-  background: rgba(255, 255, 255, 0.04) !important;
-  border: 1px solid rgba(255, 255, 255, 0.09) !important;
+  background: var(--surface-2) !important;
+  border: 1px solid var(--border-line) !important;
   border-radius: 0.75rem !important;
-  color: #f1f5f9 !important;
+  color: var(--text-primary) !important;
   font-weight: 600 !important;
 }
 
 .wallet-adapter-modal-list .wallet-adapter-button:hover {
-  background: rgba(124, 92, 255, 0.18) !important;
-  border-color: rgba(34, 211, 238, 0.45) !important;
+  background: rgba(124, 92, 255, 0.16) !important;
+  border-color: rgba(124, 92, 255, 0.45) !important;
 }
 
 .wallet-adapter-modal-button-close {
-  background: rgba(255, 255, 255, 0.08) !important;
+  background: var(--surface-2) !important;
 }
 
 .wallet-adapter-modal-button-close svg {
-  fill: #e2e8f0 !important;
+  fill: var(--text-primary) !important;
 }
 
 .wallet-adapter-button {
@@ -591,17 +599,17 @@ html.theme-light .bg-aurora::after {
 }
 
 .wallet-adapter-dropdown-list {
-  background: #0e1019 !important;
-  border: 1px solid rgba(255, 255, 255, 0.1) !important;
+  background: var(--surface-1-solid) !important;
+  border: 1px solid var(--border-strong) !important;
   border-radius: 0.75rem !important;
 }
 
 .wallet-adapter-dropdown-list-item {
-  color: #f1f5f9 !important;
+  color: var(--text-primary) !important;
 }
 
 .wallet-adapter-dropdown-list-item:hover {
-  background: rgba(124, 92, 255, 0.2) !important;
+  background: rgba(124, 92, 255, 0.16) !important;
 }
 
 /* Print styles for AI Meeting Reports */

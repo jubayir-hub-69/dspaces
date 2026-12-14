@@ -185,7 +185,7 @@ export function ImportantMeetingControls({
     if (!room) return;
 
     const handleData = (payload: Uint8Array, _participant?: unknown, _kind?: unknown, topic?: string) => {
-      if (topic && topic !== MEETING_TOPIC && topic !== "dspaces-raise-hand") return;
+      if (topic !== MEETING_TOPIC && topic !== "dspaces-raise-hand") return;
       try {
         const decoded = JSON.parse(new TextDecoder().decode(payload)) as MeetingMessage;
         if (decoded?.type === "RAISE_HAND" && decoded.identity) {

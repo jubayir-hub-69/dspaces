@@ -43,7 +43,8 @@ function inferTone(message: string): ToastTone {
     lower.includes("updated") ||
     lower.includes("sent") ||
     lower.includes("allowed") ||
-    lower.includes("downloaded")
+    lower.includes("downloaded") ||
+    lower.includes("saved")
   ) {
     return "success";
   }
@@ -64,7 +65,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
       const id = ++seqRef.current;
       const tone = explicitTone || inferTone(message);
       setItems((prev) => [...prev.slice(-3), { id, message, tone }]);
-      setTimeout(() => dismiss(id), 3800);
+      setTimeout(() => dismiss(id), 4000);
     },
     [dismiss]
   );
@@ -72,20 +73,21 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   return (
     <ToastContext.Provider value={{ toast }}>
       {children}
+      {/* Positioned cleanly at bottom-right (above mobile nav bar) so it never obscures Topbar buttons or profile menu */}
       <div
-        className="fixed top-4 right-4 z-[9999] flex flex-col gap-2.5 max-w-[min(92vw,24rem)] pointer-events-none no-print"
+        className="fixed bottom-20 md:bottom-5 right-4 z-[9999] flex flex-col gap-2.5 max-w-[min(92vw,24rem)] pointer-events-none no-print"
         aria-live="polite"
         aria-atomic="false"
       >
         {items.map((item) => {
           const styles =
             item.tone === "error"
-              ? "border-rose-500/35 bg-[#140b12]/95 text-rose-100 shadow-rose-950/40"
+              ? "border-rose-500/40 bg-[#1a0b12]/95 text-rose-100 shadow-rose-950/40"
               : item.tone === "warning"
-                ? "border-amber-400/35 bg-[#141008]/95 text-amber-100 shadow-amber-950/40"
+                ? "border-amber-400/40 bg-[#1a1308]/95 text-amber-100 shadow-amber-950/40"
                 : item.tone === "success"
-                  ? "border-emerald-400/35 bg-[#091512]/95 text-emerald-50 shadow-emerald-950/40"
-                  : "border-cyan-400/35 bg-[#0b121c]/95 text-slate-100 shadow-cyan-950/40";
+                  ? "border-emerald-400/40 bg-[#091914]/95 text-emerald-50 shadow-emerald-950/40"
+                  : "border-cyan-400/40 bg-[#0c1420]/95 text-slate-100 shadow-cyan-950/40";
 
           return (
             <div
