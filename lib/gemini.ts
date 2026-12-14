@@ -1,6 +1,6 @@
 /**
- * Legacy compatibility shim: AI features have migrated from Google Gemini direct API
- * to OpenRouter (`lib/openrouter.ts`) and dTelecom Cloud v4 Streaming STT (`lib/dtelecom-stt-client.ts`).
+ * Compatibility shim: AI features route through OpenRouter (`lib/openrouter.ts`)
+ * and dSpaces Live Streaming STT (`/api/stt-session`).
  */
 export {
   answerMeetingQuestion,

@@ -118,7 +118,7 @@ export const RoomLiveBridge = memo(function RoomLiveBridge({
     };
   }, [onSendReactionRef, sendReaction]);
 
-  // Expose live audio track collector + DataChannel transcript broadcaster for dTelecom Cloud STT
+  // Expose live audio track collector + DataChannel transcript broadcaster for live STT
   useEffect(() => {
     if (!room || !onRoomHelpersRef) return;
     onRoomHelpersRef.current = {

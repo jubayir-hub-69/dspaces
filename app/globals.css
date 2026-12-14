@@ -612,6 +612,68 @@ html.theme-light .bg-aurora::after {
   background: rgba(124, 92, 255, 0.16) !important;
 }
 
+/* Interactive Docs Motion Graphics */
+@keyframes docsFlowDash {
+  from {
+    stroke-dashoffset: 36;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes docsEqPulse {
+  0%, 100% {
+    transform: scaleY(0.35);
+  }
+  50% {
+    transform: scaleY(1);
+  }
+}
+
+.docs-flow-line {
+  animation: docsFlowDash 1.25s linear infinite;
+}
+
+.docs-eq-bars {
+  display: inline-flex;
+  align-items: flex-end;
+  gap: 2.5px;
+  height: 14px;
+}
+
+.docs-eq-bars span {
+  display: block;
+  width: 2.5px;
+  height: 100%;
+  border-radius: 9999px;
+  background: #34d399;
+  transform-origin: bottom;
+  animation: docsEqPulse 0.9s ease-in-out infinite;
+}
+
+.docs-eq-bars span:nth-child(2) {
+  animation-delay: 0.2s;
+  background: #22d3ee;
+}
+
+.docs-eq-bars span:nth-child(3) {
+  animation-delay: 0.4s;
+  background: #7c5cff;
+}
+
+[data-motion="paused"] .docs-flow-line,
+[data-motion="paused"] .docs-eq-bars span {
+  animation: none !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .docs-flow-line,
+  .docs-eq-bars span {
+    animation: none !important;
+  }
+}
+
 /* Print styles for AI Meeting Reports */
 @media print {
   .no-print {

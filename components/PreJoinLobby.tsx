@@ -479,7 +479,7 @@ export function PreJoinLobby({
 
             <p className="text-center text-xs text-slate-500 flex items-center justify-center gap-1.5">
               <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" aria-hidden="true" />
-              <span>Encrypted WebRTC via dTelecom Cloud SFU</span>
+              <span>Encrypted WebRTC via dSpaces Decentralized SFU</span>
             </p>
           </div>
         </form>

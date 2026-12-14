@@ -1,9 +1,8 @@
 "use client";
 
 /**
- * Client-side PCM capture and POST /api/transcribe-chunk has been removed.
- * Realtime audio now stays on the server-side LiveKit/dTelecom agent:
- * persistent Gemini Live WebSocket, per-speaker VAD, Vercel KV for finals only.
+ * Legacy placeholder: Live audio transcription streams directly through `/api/stt-session`
+ * and broadcasts over WebRTC DataChannels (`dspaces-transcript-v1`).
  */
 export function RoomAudioTranscriber(): null {
   return null;

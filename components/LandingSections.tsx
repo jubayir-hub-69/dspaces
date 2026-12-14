@@ -11,8 +11,8 @@ const DEMO_PARTICIPANTS = [
 
 const AI_SUMMARY_LINES = [
   "• Ship mobile Spaces hand-raise queue this sprint",
-  "• বাংলা ও English সারাংশ স্বয়ংক্রিয়ভাবে সেভ হবে",
-  "• Route media via dTelecom SFU node #SG-02 (38ms)",
+  "• Structured summary ready with 1-click Bengali & multilingual translation",
+  "• Route media via dSpaces Edge SFU #SG-02 (38ms)",
 ];
 
 export function handleSpotlightMove(e: ReactPointerEvent<HTMLElement>) {
@@ -80,12 +80,12 @@ export function LiveMeetingPreview({ paused = false }: { paused?: boolean }) {
       {/* Floating Encrypted Routing Chip */}
       <div className="hidden sm:inline-flex items-center gap-2 rounded-full border border-emerald-400/30 bg-[#091512]/90 px-3 py-1.5 text-xs font-medium text-emerald-300 shadow-xl backdrop-blur-xl absolute -top-4 left-4 z-20">
         <span className="h-2 w-2 rounded-full bg-emerald-400 shadow-[0_0_8px_#34d399]" />
-        <span>dTelecom SFU · SG-02 · 38ms</span>
+        <span>dSpaces Edge SFU · SG-02 · 38ms</span>
       </div>
 
       {/* Floating Native Translation Chip */}
       <div className="hidden sm:inline-flex items-center gap-1.5 rounded-full border border-cyan-400/30 bg-[#0b121c]/90 px-3 py-1.5 text-xs font-medium text-cyan-300 shadow-xl backdrop-blur-xl absolute -top-4 right-4 z-20">
-        <span>🌐 EN ⇄ বাংলা</span>
+        <span>🌐 Live Translate · EN / BN+</span>
       </div>
 
       {/* Main Studio Window */}
@@ -167,7 +167,7 @@ export function LiveMeetingPreview({ paused = false }: { paused?: boolean }) {
           <div className="flex items-center justify-between gap-2 mb-1.5">
             <span className="inline-flex items-center gap-1.5 text-xs font-bold text-[var(--accent-cyan-text)]">
               <span>✦ AI Co-pilot</span>
-              <span className="font-normal text-[var(--text-muted)]">· Bilingual recap</span>
+              <span className="font-normal text-[var(--text-muted)]">· Instant recap</span>
             </span>
             <span className="inline-flex items-center gap-1">
               <span className="ai-dot" />
@@ -249,24 +249,24 @@ export function FeaturesBentoSection() {
               ✦ Streaming STT + OpenRouter AI
             </span>
             <h3 className="font-display text-xl font-bold mb-2">
-              Native-script transcription & bilingual summaries
+              Real-time transcription & smart summaries
             </h3>
             <p className="text-sm text-[var(--text-muted)] leading-relaxed">
-              dTelecom Cloud Streaming STT captures live speech across ~100 languages while OpenRouter AI restores native scripts (বাংলা, हिन्दी, English), answers live questions, and saves recaps.
+              dSpaces Streaming STT captures live speech across 100+ languages while OpenRouter AI answers live questions and builds structured summaries with optional Bengali & multilingual translation.
             </p>
           </div>
           <div className="rounded-xl border border-[var(--border-line)] bg-[var(--surface-2)] p-3.5 flex items-center justify-between gap-3 text-xs">
             <div className="space-y-1 min-w-0">
-              <p className="text-[var(--text-muted)] truncate">“আমরা পরের সপ্তাহে মেইননেট আপডেট লঞ্চ করব”</p>
-              <p className="text-[var(--accent-cyan-text)] font-medium truncate">→ Action: Launch mainnet update next week</p>
+              <p className="text-[var(--text-muted)] truncate">“Let’s ship the mainnet stage release next Tuesday”</p>
+              <p className="text-[var(--accent-cyan-text)] font-medium truncate">→ Action: Ship mainnet stage release · Optional BN translate</p>
             </div>
             <span className="rounded-lg bg-cyan-500/15 border border-cyan-500/30 px-2.5 py-1 font-semibold text-[var(--accent-cyan-text)] shrink-0">
-              EN | বাং
+              EN · BN
             </span>
           </div>
         </article>
 
-        {/* Medium Tile 3: dTelecom SFU */}
+        {/* Medium Tile 3: dSpaces SFU */}
         <article
           onPointerMove={handleSpotlightMove}
           className="spotlight-card md:col-span-2 dspaces-surface rounded-2xl p-6 flex flex-col justify-between gap-4 transition-colors hover:border-[var(--border-strong)]"
@@ -279,7 +279,7 @@ export function FeaturesBentoSection() {
             </div>
             <h3 className="font-display text-lg font-bold mb-1.5">Decentralized SFU Mesh</h3>
             <p className="text-sm text-[var(--text-muted)] leading-relaxed">
-              Powered by dTelecom’s distributed real-time nodes with adaptive video quality scaling from 1 to 50+ participants.
+              Powered by dSpaces’ distributed edge nodes with ranked multi-node failover and adaptive video scaling for 1 to 50+ participants.
             </p>
           </div>
           <div className="flex items-center gap-2 text-xs font-mono text-emerald-400">
@@ -408,7 +408,7 @@ export function HowItWorksSection() {
     {
       step: "03",
       title: "Meet, transcribe & export",
-      desc: "Talk over dTelecom Cloud SFU while Streaming STT & OpenRouter AI prepare English + বাংলা recaps.",
+      desc: "Talk over dSpaces decentralized SFU while live STT & AI Co-pilot prepare structured notes with optional Bengali translation.",
     },
   ];
 

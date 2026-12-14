@@ -6,21 +6,21 @@ export const dynamic = "force-dynamic";
 
 export async function GET() {
   const storage = await checkStorageHealth();
-  const dtelecomConfigured = !!(
-    process.env.DTELECOM_API_KEY?.trim() && process.env.DTELECOM_API_SECRET?.trim()
+  const mediaConfigured = !!(
+    (process.env.DSPACES_MEDIA_API_KEY?.trim() || process.env.DTELECOM_API_KEY?.trim()) &&
+    (process.env.DSPACES_MEDIA_API_SECRET?.trim() || process.env.DTELECOM_API_SECRET?.trim())
   );
-  const dtelecomIsCloudV4 = (process.env.DTELECOM_API_KEY?.trim() || "").startsWith("dtk_");
   const openRouterConfigured = isOpenRouterConfigured();
 
-  const healthy = storage.healthy && dtelecomConfigured;
+  const healthy = storage.healthy && mediaConfigured;
 
   return NextResponse.json(
     {
       ok: healthy,
       storage,
-      dtelecom: {
-        configured: dtelecomConfigured,
-        mode: dtelecomIsCloudV4 ? "cloud-v4" : "legacy",
+      media: {
+        configured: mediaConfigured,
+        network: "decentralized-sfu",
       },
       ai: {
         provider: "openrouter",

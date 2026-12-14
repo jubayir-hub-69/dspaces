@@ -112,7 +112,7 @@ export class BrowserDtelecomSttClient {
     };
 
     if (!res.ok || !session.success || !session.streamUrl || !session.token) {
-      throw new Error(session.error || "Could not start dTelecom Cloud STT session.");
+      throw new Error(session.error || "Could not start dSpaces live transcription session.");
     }
 
     // 2. Capture audio (provided room tracks, or fallback to local microphone)

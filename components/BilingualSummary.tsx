@@ -61,7 +61,7 @@ export function BilingualSummary({
                 : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
             }`}
           >
-            <span lang="bn">বাংলা</span>
+            <span>Bengali</span>
           </button>
         </div>
       )}

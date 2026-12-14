@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useRef } from "react";
 
 type AboutDspacesModalProps = {
@@ -20,8 +21,8 @@ const features = [
     ),
   },
   {
-    title: "Live Streaming STT & OpenRouter AI",
-    body: "Real-time dTelecom Cloud speech-to-text (~100 languages), native-script restoration (বাংলা / English / हिन्दी), live Q&A, and bilingual summaries via OpenRouter.",
+    title: "Live Streaming STT & AI Co-pilot",
+    body: "Real-time speech-to-text across 100+ languages, live Ask AI Q&A, and structured meeting recaps with optional Bengali & multilingual translation.",
     accent: "text-cyan-500 bg-cyan-500/10 border-cyan-500/25",
     icon: (
       <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
@@ -30,8 +31,8 @@ const features = [
     ),
   },
   {
-    title: "dTelecom Cloud v4 SFU Network",
-    body: "Real-time audio and video are routed across dTelecom Cloud's decentralized SFU infrastructure with automatic multi-node failover.",
+    title: "Decentralized SFU Network",
+    body: "Real-time audio and video are routed across dSpaces' peer-routed SFU edge nodes with automatic multi-node failover.",
     accent: "text-violet-500 bg-violet-500/10 border-violet-500/25",
     icon: (
       <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
@@ -171,7 +172,7 @@ export function AboutDspacesModal({ open, onClose }: AboutDspacesModalProps) {
               </span>
             </h1>
             <p className="mt-1.5 text-sm text-[var(--text-muted)] max-w-xl leading-relaxed">
-              Peer-routed Web3 video rooms on dTelecom Cloud v4 with Solana SIWS identity, Spaces stages, live Streaming STT, and OpenRouter AI recaps.
+              Peer-routed Web3 video rooms on dSpaces with Solana SIWS identity, Spaces stages, live speech transcription, and AI recaps with optional translation.
             </p>
           </div>
           <form method="dialog">
@@ -316,7 +317,13 @@ export function AboutDspacesModal({ open, onClose }: AboutDspacesModalProps) {
         </div>
 
         <div className="flex items-center justify-between gap-4 border-t border-[var(--border-line)] bg-[var(--surface-2)] px-6 py-4">
-          <span className="text-xs text-[var(--text-muted)]">Press Esc or click outside to dismiss</span>
+          <Link
+            href="/docs"
+            onClick={onClose}
+            className="text-xs sm:text-sm font-semibold text-[var(--accent-cyan-text)] hover:underline"
+          >
+            Open Full Interactive Docs →
+          </Link>
           <form method="dialog">
             <button type="submit" autoFocus className="btn-primary px-5 py-2.5 text-sm">
               Got it

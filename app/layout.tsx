@@ -31,11 +31,11 @@ export const metadata: Metadata = {
     template: "%s | dSpaces",
   },
   description:
-    "Meet without middlemen. Decentralized WebRTC video & audio rooms on dTelecom Cloud with Solana SIWS sign-in, Email OTP, Spaces stage mode, live Streaming STT, and OpenRouter AI notes.",
+    "Meet without middlemen. Decentralized WebRTC video & audio rooms on dSpaces with Solana SIWS sign-in, Email OTP, Spaces stage mode, live speech transcription, and OpenRouter AI notes.",
   openGraph: {
     title: "dSpaces — Decentralized Video Rooms & AI Co-pilot",
     description:
-      "Peer-routed video conferencing on dTelecom Cloud with Solana wallet or Email OTP sign-in, live Streaming STT, and bilingual AI summaries.",
+      "Peer-routed video conferencing on dSpaces with Solana wallet or Email OTP sign-in, live speech transcription, and AI summaries with multilingual translation.",
     type: "website",
   },
 };

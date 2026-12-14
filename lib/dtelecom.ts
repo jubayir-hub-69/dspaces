@@ -8,13 +8,23 @@ export { AGENT_IDENTITY, TRANSCRIPT_TOPIC, CloudApiError };
 const DEFAULT_CLOUD_URL = "https://cloud.dtelecom.org";
 
 export function getDtelecomCredentials() {
-  const apiKey = process.env.DTELECOM_API_KEY?.trim() || process.env.API_KEY?.trim();
-  const apiSecret = process.env.DTELECOM_API_SECRET?.trim() || process.env.API_SECRET?.trim();
-  const baseUrl = (process.env.DTELECOM_CLOUD_URL?.trim() || DEFAULT_CLOUD_URL).replace(/\/+$/, "");
+  const apiKey =
+    process.env.DSPACES_MEDIA_API_KEY?.trim() ||
+    process.env.DTELECOM_API_KEY?.trim() ||
+    process.env.API_KEY?.trim();
+  const apiSecret =
+    process.env.DSPACES_MEDIA_API_SECRET?.trim() ||
+    process.env.DTELECOM_API_SECRET?.trim() ||
+    process.env.API_SECRET?.trim();
+  const baseUrl = (
+    process.env.DSPACES_MEDIA_CLOUD_URL?.trim() ||
+    process.env.DTELECOM_CLOUD_URL?.trim() ||
+    DEFAULT_CLOUD_URL
+  ).replace(/\/+$/, "");
 
   if (!apiKey || !apiSecret) {
     throw new Error(
-      "Missing DTELECOM_API_KEY / DTELECOM_API_SECRET in environment variables."
+      "Missing real-time media network API credentials in environment variables."
     );
   }
   return { apiKey, apiSecret, baseUrl };
@@ -55,12 +65,12 @@ export function formatDtelecomError(error: unknown): { message: string; status: 
     switch (error.code) {
       case "insufficient_balance":
         return {
-          message: "dTelecom Cloud balance is insufficient. Please top up credits in cloud.dtelecom.org.",
+          message: "dSpaces media credits are insufficient. Please check your project quota.",
           status: 402,
         };
       case "concurrency_limit":
         return {
-          message: "Concurrent participant limit reached on your dTelecom Cloud plan.",
+          message: "Concurrent participant limit reached on your dSpaces plan.",
           status: 429,
         };
       case "room_participant_limit":
@@ -70,23 +80,23 @@ export function formatDtelecomError(error: unknown): { message: string; status: 
         };
       case "rate_limited":
         return {
-          message: "Too many requests to dTelecom Cloud. Please try again in a moment.",
+          message: "Too many requests to the dSpaces media network. Please try again in a moment.",
           status: 429,
         };
       case "nodes_unavailable":
       case "registry_sync_pending":
         return {
-          message: "No dTelecom media node is available right now. Please retry shortly.",
+          message: "No dSpaces media node is available right now. Please retry shortly.",
           status: 503,
         };
       default:
         return {
-          message: `dTelecom Cloud error (${error.code || error.status}).`,
+          message: `dSpaces media service error (${error.code || error.status}).`,
           status: error.status >= 400 && error.status < 600 ? error.status : 502,
         };
     }
   }
-  const message = error instanceof Error ? error.message : "Unknown dTelecom error";
+  const message = error instanceof Error ? error.message : "Unknown media network error";
   return { message, status: 500 };
 }
 

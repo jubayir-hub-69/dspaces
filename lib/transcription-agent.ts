@@ -1,6 +1,5 @@
 /**
- * Deprecated: Server-side `werift` WebRTC bot replaced by dTelecom Cloud v4
- * Streaming STT (`/api/stt-session` + `lib/dtelecom-stt-client.ts`) for unlimited
- * meeting duration on Vercel Serverless without native Opus/WebRTC timeouts.
+ * Deprecated: Server-side `werift` WebRTC bot replaced by dSpaces Live Streaming STT
+ * (`/api/stt-session`) for unlimited meeting duration on Vercel Serverless.
  */
 export {};

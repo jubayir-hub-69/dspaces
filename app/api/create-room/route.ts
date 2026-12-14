@@ -44,7 +44,7 @@ export async function POST(req: Request) {
       );
     }
 
-    // In dTelecom Cloud v4, SFU rooms are created implicitly when the first participant joins.
+    // SFU rooms are created implicitly when the first participant joins.
     const state = existing?.hostId
       ? existing
       : await createRoomState(roomName, session.uid, mode, displayName);

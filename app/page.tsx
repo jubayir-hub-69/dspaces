@@ -43,8 +43,7 @@ const WalletMultiButton = dynamic(
 type HealthStatus = {
   checked: boolean;
   ok: boolean;
-  dtelecomReady: boolean;
-  dtelecomMode: string;
+  mediaReady: boolean;
   storageBackend: string;
   storageHealthy: boolean;
   aiConfigured: boolean;
@@ -107,8 +106,7 @@ export default function Home() {
   const [health, setHealth] = useState<HealthStatus>({
     checked: false,
     ok: false,
-    dtelecomReady: false,
-    dtelecomMode: "cloud-v4",
+    mediaReady: false,
     storageBackend: "checking",
     storageHealthy: false,
     aiConfigured: false,
@@ -219,8 +217,7 @@ export default function Home() {
         setHealth({
           checked: true,
           ok: data.ok === true,
-          dtelecomReady: data.dtelecom?.configured === true,
-          dtelecomMode: data.dtelecom?.mode || "cloud-v4",
+          mediaReady: data.media?.configured === true || data.dtelecom?.configured === true,
           storageBackend: data.storage?.provider || "unknown",
           storageHealthy: data.storage?.healthy === true,
           aiConfigured: data.ai?.configured === true,
@@ -231,8 +228,7 @@ export default function Home() {
         setHealth({
           checked: true,
           ok: false,
-          dtelecomReady: false,
-          dtelecomMode: "offline",
+          mediaReady: false,
           storageBackend: "unreachable",
           storageHealthy: false,
           aiConfigured: false,
@@ -597,7 +593,7 @@ export default function Home() {
                     {!health.checked
                       ? "Checking network…"
                       : health.ok
-                        ? "dTelecom Cloud v4 Ready"
+                        ? "dSpaces Network Ready"
                         : "Service check warning"}
                   </span>
                 </span>
@@ -861,8 +857,8 @@ export default function Home() {
                 <div className="rounded-xl border border-[var(--border-line)] bg-[var(--surface-2)] p-3.5 space-y-2.5 text-xs">
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-[var(--text-muted)]">Media SFU</span>
-                    <span className={`font-semibold ${health.dtelecomReady ? "text-emerald-500 dark:text-emerald-400" : "text-[var(--text-muted)]"}`}>
-                      {!health.checked ? "Checking…" : health.dtelecomReady ? "dTelecom Cloud v4" : "Not configured"}
+                    <span className={`font-semibold ${health.mediaReady ? "text-emerald-500 dark:text-emerald-400" : "text-[var(--text-muted)]"}`}>
+                      {!health.checked ? "Checking…" : health.mediaReady ? "dSpaces SFU Ready" : "Not configured"}
                     </span>
                   </div>
                   <div className="flex items-center justify-between gap-2">
@@ -920,19 +916,15 @@ export default function Home() {
             <a href="#how-it-works" className="hover:text-[var(--text-primary)] transition-colors">
               How it works
             </a>
-            <button
-              type="button"
-              onClick={() => setAboutOpen(true)}
-              className="hover:text-[var(--text-primary)] transition-colors"
-            >
-              Guide
-            </button>
+            <Link href="/docs" className="hover:text-[var(--text-primary)] transition-colors font-semibold text-[var(--accent-cyan-text)]">
+              Docs
+            </Link>
           </nav>
 
           <div className="flex items-center gap-2.5">
-            <div className="md:hidden">
-              <AboutDspacesButton onClick={() => setAboutOpen(true)} />
-            </div>
+            <Link href="/docs" className="md:hidden btn-secondary h-10 px-3 text-xs font-semibold">
+              Docs
+            </Link>
             <button
               type="button"
               onClick={toggleScheme}
@@ -968,7 +960,7 @@ export default function Home() {
               <div className="inline-flex items-center gap-2">
                 <SolanaNetworkBadge />
                 <span className="text-xs font-medium text-[var(--text-muted)]">
-                  · dTelecom Cloud v4 + AI Co-pilot
+                  · Decentralized WebRTC + AI Co-pilot
                 </span>
               </div>
 
@@ -980,7 +972,7 @@ export default function Home() {
               </h1>
 
               <p className="text-base sm:text-lg text-[var(--text-muted)] leading-relaxed max-w-xl">
-                Decentralized video rooms and Spaces stages powered by dTelecom Cloud v4, with live Streaming STT and bilingual English & বাংলা AI summaries via OpenRouter.
+                Decentralized video rooms and Spaces stages built on dSpaces’ peer-routed SFU network, with live speech transcription, Ask AI, and structured summaries with optional Bengali translation.
               </p>
 
               {/* Unified Auth Card */}
@@ -1170,13 +1162,21 @@ export default function Home() {
                 </div>
               </div>
 
-              <button
-                type="button"
-                onClick={() => setAboutOpen(true)}
-                className="inline-flex items-center gap-2 text-xs sm:text-sm font-semibold text-[var(--accent-cyan-text)] hover:underline underline-offset-4"
-              >
-                <span>New to dSpaces? Explore the platform guide →</span>
-              </button>
+              <div className="flex flex-wrap items-center gap-4">
+                <Link
+                  href="/docs"
+                  className="inline-flex items-center gap-2 text-xs sm:text-sm font-semibold text-[var(--accent-cyan-text)] hover:underline underline-offset-4"
+                >
+                  <span>Read interactive dSpaces Docs →</span>
+                </Link>
+                <button
+                  type="button"
+                  onClick={() => setAboutOpen(true)}
+                  className="text-xs sm:text-sm font-medium text-[var(--text-muted)] hover:text-[var(--text-primary)] transition-colors"
+                >
+                  Quick overview
+                </button>
+              </div>
             </div>
 
             {/* Right Column: Live Interactive Studio Preview */}
@@ -1189,11 +1189,11 @@ export default function Home() {
         {/* Infrastructure Strip */}
         <div className="relative z-10 border-y border-[var(--border-line)] bg-[var(--surface-1)]/60 backdrop-blur-xl py-4">
           <div className="max-w-6xl mx-auto px-4 sm:px-6 flex flex-wrap items-center justify-center sm:justify-between gap-4 text-xs font-semibold uppercase tracking-[0.16em] text-[var(--text-muted)]">
-            <span>dTelecom Cloud v4 WebRTC</span>
+            <span>dSpaces Decentralized WebRTC</span>
             <span className="hidden sm:inline text-[var(--border-strong)]">•</span>
             <span>Solana Mainnet SIWS</span>
             <span className="hidden sm:inline text-[var(--border-strong)]">•</span>
-            <span>dTelecom Streaming STT + OpenRouter AI</span>
+            <span>Live Streaming STT + OpenRouter AI</span>
           </div>
         </div>
 
@@ -1209,7 +1209,7 @@ export default function Home() {
               d
             </span>
             <span className="text-xs text-[var(--text-muted)]">
-              <strong className="text-[var(--text-primary)]">dSpaces</strong> · Powered by dTelecom Cloud v4 & OpenRouter AI
+              <strong className="text-[var(--text-primary)]">dSpaces</strong> · Decentralized Video Rooms & AI Co-pilot
             </span>
           </div>
 
@@ -1221,22 +1221,12 @@ export default function Home() {
             >
               {motionPaused ? "Play background motion" : "Pause background motion"}
             </button>
-            <a
-              href="https://dtelecom.org/"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="hover:text-[var(--text-primary)] transition-colors px-2 py-1"
-            >
-              dTelecom
-            </a>
-            <a
-              href="https://docs.dtelecom.org/"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="hover:text-[var(--text-primary)] transition-colors px-2 py-1"
+            <Link
+              href="/docs"
+              className="hover:text-[var(--text-primary)] transition-colors px-2 py-1 font-semibold text-[var(--accent-cyan-text)]"
             >
               Docs
-            </a>
+            </Link>
             <a
               href="https://x.com/alr80171"
               target="_blank"

@@ -1,5 +1,4 @@
 /**
- * Deprecated: Live transcription migrated to dTelecom Cloud v4 Streaming STT
- * (`lib/dtelecom-stt-client.ts` + `/api/stt-session`).
+ * Deprecated: Live transcription migrated to dSpaces Streaming STT (`/api/stt-session`).
  */
 export {};

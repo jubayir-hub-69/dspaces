@@ -5,7 +5,7 @@ import { updateRoomState } from "../../../lib/room-store";
 export const dynamic = "force-dynamic";
 
 /**
- * Optional dTelecom Cloud v4 webhook receiver for participant lifecycle events.
+ * Optional webhook receiver for real-time media participant lifecycle events.
  * Configure `WEBHOOK_URL=https://your-domain.com/api/webhook` in environment variables.
  */
 export async function POST(req: Request) {

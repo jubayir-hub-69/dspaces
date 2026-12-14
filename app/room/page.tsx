@@ -56,7 +56,7 @@ const LIVEKIT_ROOM_STYLE: CSSProperties = {
 const AI_QUICK_PROMPTS = [
   "What were the key decisions?",
   "List action items & owners",
-  "বাংলায় মূল পয়েন্টগুলো লেখো",
+  "Translate key points to Bengali",
 ];
 
 function formatClock(totalSecs: number): string {
@@ -454,7 +454,7 @@ function RoomContent() {
     if (rawUserName) setActiveUserName(rawUserName);
   }, [rawUserName]);
 
-  // dTelecom Cloud v4 connection + signed backend room auth
+  // Real-time SFU connection + signed backend room auth
   const [livekitToken, setLivekitToken] = useState("");
   const [roomAuthToken, setRoomAuthToken] = useState("");
   const [serverUrl, setServerUrl] = useState("");
@@ -576,7 +576,7 @@ function RoomContent() {
           setIsAdmin(data.isAdmin === true);
           setErrorMsg("");
         } else {
-          setErrorMsg(data.error || "Failed to fetch connection token from dTelecom Cloud.");
+          setErrorMsg(data.error || "Failed to fetch room connection token.");
         }
       } catch {
         setErrorMsg("Unable to reach the server. Please check your internet connection.");
@@ -590,7 +590,7 @@ function RoomContent() {
     void requestRoomToken(rawUserName);
   }, [rawUserName, requestRoomToken]);
 
-  // Proactive dTelecom Cloud v4 WebRTC token extension before hard expiry
+  // Proactive WebRTC token extension before hard expiry
   useEffect(() => {
     if (!joinedCall || showPostScreen || !webrtcSessionId || !roomAuthToken || !tokenExpiresAt) {
       return;
@@ -846,7 +846,7 @@ function RoomContent() {
       onStatus: (state, detail) => {
         if (state === "ready") {
           setSttStatus("ready");
-          showDynamicToast("Live transcription started (dTelecom Cloud STT).");
+          showDynamicToast("Live transcription started (dSpaces Live STT).");
         } else if (state === "error") {
           setSttStatus("error");
           isRecordingRef.current = false;
@@ -907,7 +907,7 @@ function RoomContent() {
       setSttStatus("error");
       sttClientRef.current = null;
       showDynamicToast(
-        error instanceof Error ? error.message : "Could not start dTelecom Cloud STT."
+        error instanceof Error ? error.message : "Could not start live transcription."
       );
     }
   };
@@ -1188,7 +1188,7 @@ function RoomContent() {
             </span>
             <div>
               <h1 className="font-display text-base font-bold">Preparing {roomId}</h1>
-              <p className="text-xs text-slate-400">Connecting to dTelecom Cloud v4…</p>
+              <p className="text-xs text-slate-400">Connecting to dSpaces SFU network…</p>
             </div>
           </div>
 
@@ -1258,7 +1258,7 @@ function RoomContent() {
           ) : (
             <div className="rounded-2xl border border-white/[0.08] bg-[#151826] p-4 text-xs text-slate-400 leading-relaxed">
               <strong className="text-slate-200">Tip:</strong> Open{" "}
-              <span className="text-cyan-300 font-semibold">✦ AI Co-pilot</span> during any call for live dTelecom STT transcription and bilingual English + বাংলা notes.
+              <span className="text-cyan-300 font-semibold">✦ AI Co-pilot</span> during any call for live transcription and structured notes (with optional Bengali translation).
             </div>
           )}
 
@@ -1365,7 +1365,7 @@ function RoomContent() {
 
           {/* Live Call Timer + Region */}
           <span
-            title={roomRegion ? `dTelecom Cloud region: ${roomRegion}` : "Connected to dTelecom Cloud v4"}
+            title={roomRegion ? `dSpaces edge region: ${roomRegion}` : "Connected to dSpaces SFU"}
             className="inline-flex items-center gap-1.5 rounded-lg border border-white/10 bg-[#151826] px-2.5 py-1 font-mono text-xs text-slate-300"
           >
             <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" aria-hidden="true" />
@@ -1505,7 +1505,7 @@ function RoomContent() {
         {sideTab && (
           <aside
             aria-label="Room side panel"
-            className="max-md:fixed max-md:inset-x-0 max-md:bottom-0 max-md:top-14 z-50 w-full md:w-[390px] shrink-0 border-l border-white/[0.08] bg-[#0E1019]/98 backdrop-blur-2xl flex flex-col overflow-hidden animate-enter"
+            className="max-lg:fixed max-lg:right-0 max-lg:bottom-0 max-lg:top-14 max-lg:shadow-2xl z-50 w-full max-w-[390px] lg:w-[360px] xl:w-[390px] shrink-0 border-l border-white/[0.08] bg-[#0E1019]/98 backdrop-blur-2xl flex flex-col overflow-hidden animate-enter"
           >
             {/* Top-Level Drawer Tabs */}
             <div className="flex items-center justify-between gap-2 px-3 py-2.5 border-b border-white/[0.08] bg-[#151826]/70">
@@ -1566,13 +1566,22 @@ function RoomContent() {
               <div className="flex-1 overflow-y-auto p-4 space-y-3 custom-scrollbar">
                 <div className="flex items-center justify-between text-xs text-slate-400">
                   <span>In this room ({participantCount})</span>
-                  <button
-                    type="button"
-                    onClick={() => setAboutOpen(true)}
-                    className="text-cyan-400 hover:underline font-medium"
-                  >
-                    Room Guide
-                  </button>
+                  <div className="flex items-center gap-3">
+                    <Link
+                      href="/docs"
+                      target="_blank"
+                      className="text-cyan-400 hover:underline font-medium"
+                    >
+                      Docs
+                    </Link>
+                    <button
+                      type="button"
+                      onClick={() => setAboutOpen(true)}
+                      className="text-slate-300 hover:text-white font-medium"
+                    >
+                      Guide
+                    </button>
+                  </div>
                 </div>
 
                 <ul className="space-y-2" role="list">
@@ -1627,7 +1636,7 @@ function RoomContent() {
                 </ul>
               </div>
             ) : (
-              /* ✦ AI CO-PILOT TAB (dTelecom Cloud STT + OpenRouter AI) */
+              /* ✦ AI CO-PILOT TAB (Live Streaming STT + OpenRouter AI) */
               <div className="flex-1 min-h-0 flex flex-col">
                 <div className="p-3.5 border-b border-white/[0.08] space-y-2.5 bg-[#0B0D17]">
                   <div className="flex items-center justify-between gap-2">
@@ -1642,11 +1651,11 @@ function RoomContent() {
                         disabled={isRecording}
                         className="rounded-lg border border-white/10 bg-[#151826] px-2 py-1 text-xs font-semibold text-cyan-300 outline-none disabled:opacity-50"
                       >
-                        <option value="Auto">🌐 Auto</option>
-                        <option value="English">🇬🇧 English</option>
-                        <option value="Bengali">🇧🇩 বাংলা</option>
-                        <option value="Hindi">🇮🇳 हिन्दी</option>
-                        <option value="Spanish">🇪🇸 Español</option>
+                        <option value="Auto">Auto-detect</option>
+                        <option value="English">English</option>
+                        <option value="Bengali">Bengali (Translate)</option>
+                        <option value="Hindi">Hindi</option>
+                        <option value="Spanish">Spanish</option>
                       </select>
                     </div>
 
@@ -1658,7 +1667,7 @@ function RoomContent() {
                       {(
                         [
                           { v: "English", l: "EN" },
-                          { v: "Bengali", l: "বাং" },
+                          { v: "Bengali", l: "BN" },
                           { v: "Both", l: "Both" },
                         ] as const
                       ).map((opt) => (
@@ -1743,7 +1752,7 @@ function RoomContent() {
                   {aiSubTab === "transcript" && (
                     <>
                       <div className="flex items-center justify-between text-xs text-slate-400">
-                        <span>Live Speech Log · dTelecom STT</span>
+                        <span>Live Speech Log · dSpaces STT</span>
                         {transcript && (
                           <button
                             type="button"
@@ -1759,11 +1768,11 @@ function RoomContent() {
                         <div className="rounded-xl border border-dashed border-white/10 bg-[#151826]/50 p-6 text-center text-xs text-slate-400 leading-relaxed">
                           {isRecording ? (
                             <>
-                              <strong className="text-cyan-300">Listening live via dTelecom Cloud STT…</strong> Speak now and real-time captions will appear here.
+                              <strong className="text-cyan-300">Listening live via dSpaces STT…</strong> Speak now and real-time captions will appear here.
                             </>
                           ) : (
                             <>
-                              Click <strong className="text-slate-200">Start Live AI Transcription</strong> above to stream room audio through dTelecom Cloud STT in real time.
+                              Click <strong className="text-slate-200">Start Live AI Transcription</strong> above to stream room audio in real time.
                             </>
                           )}
                         </div>
@@ -1835,7 +1844,7 @@ function RoomContent() {
                           <p>
                             {loadingAI
                               ? "Generating structured summary via OpenRouter AI…"
-                              : "Stop live recording to generate your structured English / বাংলা meeting notes automatically."}
+                              : "Stop live recording to generate structured meeting notes (with optional Bengali translation)."}
                           </p>
                           {!loadingAI && transcript && !isRecording && (
                             <button
@@ -1954,6 +1963,7 @@ function RoomContent() {
           __html: `
             .lk-participant-placeholder { background: transparent !important; }
             .lk-participant-placeholder svg { display: none !important; }
+            .lk-control-bar { flex-wrap: wrap !important; justify-content: center !important; max-width: 100% !important; padding-inline: 0.5rem !important; gap: 0.35rem !important; }
           `,
         }}
       />
