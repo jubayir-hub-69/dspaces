@@ -1,4 +1,4 @@
-import { del as blobDel, get as blobGet, put as blobPut } from "@vercel/blob";
+import { del as blobDel, get as blobGet, list as blobList, put as blobPut } from "@vercel/blob";
 
 type StorageProvider = "upstash" | "blob" | "kv" | "memory";
 
@@ -62,6 +62,11 @@ function safeBlobPath(key: string): string {
   return `dspaces-state/${normalized}.json`;
 }
 
+function safeBlobPrefix(prefix: string): string {
+  const normalized = prefix.replace(/[^a-zA-Z0-9._:/-]/g, "_").replace(/\.\.+/g, "_");
+  return `dspaces-state/${normalized}`;
+}
+
 function parseValue<T>(raw: unknown): T | null {
   if (raw == null) return null;
   if (typeof raw === "string") {
@@ -103,9 +108,9 @@ async function upstashCommand<T>(
   }
 }
 
-async function blobRead<T>(key: string): Promise<T | null> {
+async function blobReadByPathname<T>(pathname: string): Promise<T | null> {
   try {
-    const result = await blobGet(safeBlobPath(key), {
+    const result = await blobGet(pathname, {
       access: "private",
       useCache: false,
     });
@@ -113,13 +118,55 @@ async function blobRead<T>(key: string): Promise<T | null> {
     const text = await new Response(result.stream).text();
     const env = JSON.parse(text) as StoredEnvelope<T>;
     if (env.exp && env.exp <= Date.now()) {
-      void blobDel(safeBlobPath(key)).catch(() => {});
+      void blobDel(pathname).catch(() => {});
       return null;
     }
     return env.v ?? null;
   } catch {
     return null;
   }
+}
+
+async function blobRead<T>(key: string): Promise<T | null> {
+  return blobReadByPathname<T>(safeBlobPath(key));
+}
+
+async function blobListValues<T>(prefix: string, limit = 200): Promise<T[]> {
+  const fullPrefix = safeBlobPrefix(prefix);
+  const allBlobs: Array<{ pathname: string }> = [];
+  let cursor: string | undefined;
+  let pages = 0;
+
+  while (pages < 5) {
+    pages++;
+    const page = await blobList({
+      prefix: fullPrefix,
+      limit: 1000,
+      ...(cursor ? { cursor } : {}),
+    });
+    for (const b of page.blobs) {
+      allBlobs.push({ pathname: b.pathname });
+    }
+    if (!page.hasMore || !page.cursor) break;
+    cursor = page.cursor;
+  }
+
+  if (allBlobs.length === 0) return [];
+
+  // Lexicographic sort on pathname keeps zero-padded timestamp keys ordered oldest -> newest
+  allBlobs.sort((a, b) => a.pathname.localeCompare(b.pathname));
+  const target = limit > 0 ? allBlobs.slice(-limit) : allBlobs;
+
+  const out: T[] = [];
+  const BATCH_SIZE = 20;
+  for (let i = 0; i < target.length; i += BATCH_SIZE) {
+    const slice = target.slice(i, i + BATCH_SIZE);
+    const values = await Promise.all(slice.map((b) => blobReadByPathname<T>(b.pathname)));
+    for (const v of values) {
+      if (v != null) out.push(v);
+    }
+  }
+  return out;
 }
 
 async function blobWrite(key: string, value: unknown, ttlSeconds?: number): Promise<void> {
@@ -250,6 +297,142 @@ export async function kvDel(key: string): Promise<void> {
 export async function kvGetJson<T>(key: string, fallback: T): Promise<T> {
   const value = await kvGet<T>(key);
   return value == null ? fallback : value;
+}
+
+function redisListKey(prefix: string): string {
+  return `list:${prefix.replace(/\/+$/, "")}`;
+}
+
+function memListValues<T>(prefix: string, limit = 200): T[] {
+  const now = Date.now();
+  const matched: Array<[string, MemEntry]> = [];
+  for (const [k, entry] of memStore().entries()) {
+    if (!k.startsWith(prefix)) continue;
+    if (entry.exp && entry.exp <= now) {
+      memStore().delete(k);
+      continue;
+    }
+    matched.push([k, entry]);
+  }
+  matched.sort((a, b) => a[0].localeCompare(b[0]));
+  const slice = limit > 0 ? matched.slice(-limit) : matched;
+  const out: T[] = [];
+  for (const [, entry] of slice) {
+    const parsed = parseValue<T>(entry.raw);
+    if (parsed != null) out.push(parsed);
+  }
+  return out;
+}
+
+/**
+ * Concurrency-safe append to a prefixed collection:
+ * - On Vercel Blob: writes an immutable per-item blob (`<prefix><itemKey>`) with zero read-modify-write races.
+ * - On Upstash / KV Redis: atomic `RPUSH` + `LTRIM` + `EXPIRE`.
+ * - In memory: stores under `<prefix><itemKey>`.
+ */
+export async function kvAppendToPrefix<T>(
+  prefix: string,
+  itemKey: string,
+  value: T,
+  options?: { ttlSeconds?: number; maxItems?: number }
+): Promise<void> {
+  const ttlSeconds = options?.ttlSeconds;
+  const maxItems = options?.maxItems ?? 200;
+  const fullKey = `${prefix}${itemKey}`;
+  const provider = activeStorageProvider();
+
+  if (provider === "upstash") {
+    const cfg = upstashConfig()!;
+    const listKey = redisListKey(prefix);
+    const push = await upstashCommand(cfg, ["RPUSH", listKey, JSON.stringify(value)]);
+    if (push.ok) {
+      if (maxItems > 0) {
+        void upstashCommand(cfg, ["LTRIM", listKey, -maxItems, -1]);
+      }
+      if (ttlSeconds && ttlSeconds > 0) {
+        void upstashCommand(cfg, ["EXPIRE", listKey, Math.ceil(ttlSeconds)]);
+      }
+      return;
+    }
+    if (blobConfigured()) {
+      await blobWrite(fullKey, value, ttlSeconds);
+      return;
+    }
+    memSet(fullKey, value, ttlSeconds);
+    return;
+  }
+
+  if (provider === "blob") {
+    await blobWrite(fullKey, value, ttlSeconds);
+    return;
+  }
+
+  if (provider === "kv") {
+    const cfg = legacyKvConfig()!;
+    const listKey = redisListKey(prefix);
+    const push = await upstashCommand(cfg, ["RPUSH", listKey, JSON.stringify(value)]);
+    if (push.ok) {
+      if (maxItems > 0) {
+        void upstashCommand(cfg, ["LTRIM", listKey, -maxItems, -1]);
+      }
+      if (ttlSeconds && ttlSeconds > 0) {
+        void upstashCommand(cfg, ["EXPIRE", listKey, Math.ceil(ttlSeconds)]);
+      }
+      return;
+    }
+    if (push.networkError) {
+      globalMem.__dspacesDeadKvUntil = Date.now() + 5 * 60 * 1000;
+    }
+    memSet(fullKey, value, ttlSeconds);
+    return;
+  }
+
+  memSet(fullKey, value, ttlSeconds);
+}
+
+/**
+ * Lists up to `limit` latest entries stored under `prefix` via `kvAppendToPrefix`.
+ */
+export async function kvListByPrefix<T>(prefix: string, limit = 200): Promise<T[]> {
+  const provider = activeStorageProvider();
+
+  if (provider === "upstash") {
+    const cfg = upstashConfig()!;
+    const listKey = redisListKey(prefix);
+    const start = limit > 0 ? -limit : 0;
+    const out = await upstashCommand<unknown[]>(cfg, ["LRANGE", listKey, start, -1]);
+    if (out.ok && Array.isArray(out.result)) {
+      return out.result
+        .map((item) => parseValue<T>(item))
+        .filter((item): item is T => item != null);
+    }
+    if (blobConfigured()) {
+      return blobListValues<T>(prefix, limit);
+    }
+    return memListValues<T>(prefix, limit);
+  }
+
+  if (provider === "blob") {
+    return blobListValues<T>(prefix, limit);
+  }
+
+  if (provider === "kv") {
+    const cfg = legacyKvConfig()!;
+    const listKey = redisListKey(prefix);
+    const start = limit > 0 ? -limit : 0;
+    const out = await upstashCommand<unknown[]>(cfg, ["LRANGE", listKey, start, -1]);
+    if (out.ok && Array.isArray(out.result)) {
+      return out.result
+        .map((item) => parseValue<T>(item))
+        .filter((item): item is T => item != null);
+    }
+    if (out.networkError) {
+      globalMem.__dspacesDeadKvUntil = Date.now() + 5 * 60 * 1000;
+    }
+    return memListValues<T>(prefix, limit);
+  }
+
+  return memListValues<T>(prefix, limit);
 }
 
 export async function checkStorageHealth(): Promise<{
