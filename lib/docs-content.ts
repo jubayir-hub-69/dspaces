@@ -155,38 +155,42 @@ export const DOCS_PAGES: DocsPageData[] = [
     sections: [
       {
         id: "step-1-sign-in",
-        heading: "1. Authenticate Your Identity",
+        heading: "1. Choose Your Entry Mode",
         paragraphs: [
-          "Open dSpaces and choose your preferred sign-in method in the hero card. Both methods mint the same server-verified HttpOnly session cookie so your host permissions and profile follow you reliably.",
+          "Open dSpaces and pick one of three clean entry options right on the front card: Email, Wallet, or Guest Mode. Email and Wallet both mint the same server-verified HttpOnly session cookie unlocking full access to Important Spaces calls, persistent history, and AI reports.",
         ],
         bullets: [
           {
-            title: "Solana Mainnet Wallet (SIWS)",
+            title: "Email OTP (Full Access)",
+            body: "Enter your email address to receive a 6-digit verification code valid for 5 minutes (protected by constant-time verification and brute-force limits).",
+          },
+          {
+            title: "Solana Mainnet Wallet (Full Access)",
             body: "Connect Phantom, Solflare, or Backpack and approve the off-chain Ed25519 signature message. Zero gas fees and no on-chain transaction.",
           },
           {
-            title: "Passwordless Email OTP",
-            body: "Enter your email address to receive a 6-digit verification code valid for 5 minutes (protected by constant-time verification and brute-force limits).",
+            title: "Guest Mode (Normal Video Calls Only)",
+            body: "Enter a display name to start or join a normal video room immediately with no login required. Important Spaces calls remain locked to signed-in Email or Wallet users.",
           },
         ],
         callout: {
           tone: "tip",
           title: "Link both identities anytime",
-          body: "After signing in, open Settings (/profile) to link your email and Solana wallet into one unified profile so you can log in from any device.",
+          body: "After signing in with Email or Wallet, open Settings (/profile) to link both identities into one unified profile so you can log in from any device.",
         },
       },
       {
         id: "step-2-create-or-join",
         heading: "2. Launch or Join a Room",
         paragraphs: [
-          "From your Home workspace, you have three clean actions: start a New Video Call (open collaboration), Host a Spaces Room (moderated stage), or paste any Room ID / invite link into the Join bar.",
+          "Guests can immediately start or join a Normal Video Call. Signed-in users get the full Home workspace with New Video Call, Important Call (Spaces), AI Reports, and Meeting History.",
           "Before entering live media, dSpaces opens the Pre-Join Studio Lobby where you can confirm your display name, frame your camera, inspect the 12-bar live WebAudio microphone meter, and select your preferred input devices.",
         ],
         table: {
-          headers: ["Room Type", "Default Mic Policy", "Best For"],
+          headers: ["Room Type", "Access Policy", "Default Mic Policy", "Best For"],
           rows: [
-            ["New Video Call (Standard)", "Everyone can unmute & share screen", "Team standups, client calls, pair programming"],
-            ["Spaces Room (Important)", "Host-only mic; listeners raise hand to speak", "Townhalls, AMAs, DAO governance calls, workshops"],
+            ["New Video Call (Normal)", "Guest Mode or Signed-In", "Everyone can unmute & share screen", "Quick calls, standups, pair programming"],
+            ["Important Call (Spaces)", "Email or Wallet Sign-In Required", "Host-only mic; listeners raise hand to speak", "Townhalls, AMAs, protected community calls"],
           ],
         },
       },
@@ -319,8 +323,8 @@ export const DOCS_PAGES: DocsPageData[] = [
         },
         callout: {
           tone: "security",
-          title: "Protected Host Ownership",
-          body: "Room host ownership is bound to your verified server session UID (not your display name). Even if you rename yourself or rejoin later, nobody can mute, demote, or kick the room host.",
+          title: "Login-Only Access & Protected Host Ownership",
+          body: "Important Spaces calls strictly require an authenticated Email OTP or Solana Wallet session to create or join (Guest Mode is blocked server-side with HTTP 401). Room host ownership is bound to your verified server session UID so nobody can mute, demote, or kick the room host.",
         },
       },
     ],
@@ -619,8 +623,8 @@ export const DOCS_PAGES: DocsPageData[] = [
         table: {
           headers: ["Endpoint", "Method", "Auth", "Purpose"],
           rows: [
-            ["/api/create-room", "POST", "Session Cookie", "Register room host UID and mode (standard or important)"],
-            ["/api/get-token", "POST", "Optional Session", "Mint live WebRTC token, ranked fallbackUrls, and roomAuthToken"],
+            ["/api/create-room", "POST", "Guest (Normal) / Session (Important)", "Create a normal call (Guest or signed-in) or Important Spaces room (signed-in only)"],
+            ["/api/get-token", "POST", "Guest (Normal) / Session (Important)", "Mint live WebRTC token, ranked fallbackUrls, and roomAuthToken (blocks guests on Important calls)"],
             ["/api/extend-token", "POST", "Room Bearer", "Extend active WebRTC session lifetime before hard expiry"],
             ["/api/mute", "POST", "Host / Co-Host", "Mute a participant audio or video track remotely"],
             ["/api/kick", "POST", "Host / Co-Host", "Disconnect a participant from the active room"],

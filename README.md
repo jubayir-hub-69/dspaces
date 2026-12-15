@@ -99,8 +99,8 @@
 
 | Capability | Architectural Guarantee |
 | :--- | :--- |
-| **Decentralized Video Rooms** | Pre-join camera/mic studio lobby, HD adaptive video grid, screen sharing, ranked multi-node automatic failover, and proactive `/api/extend-token` renewal for marathon sessions. |
-| **Moderated Spaces Mode** | Audience-first `listener` role (`canPublish: false`), durable hand-raise signals (`/api/room-signals`), dynamic Host/Co-Host promotion (`/api/update-participant`), and remote mute/kick. |
+| **Decentralized Video Rooms** | Start or join normal calls instantly in **Guest Mode** (no login needed) or signed in, with pre-join studio preview, adaptive HD grid, multi-node failover, and proactive `/api/extend-token` renewal. |
+| **Important Calls (Spaces)** | **Strictly login-protected** (Email OTP or Solana Wallet required server-side via HTTP `401` gate). Audience-first `listener` role (`canPublish: false`), hand-raise signals (`/api/room-signals`), and Host/Co-Host promotion (`/api/update-participant`). |
 | **Live Streaming STT & AI** | Browser WebAudio PCM16 downsampling streamed to dedicated WSS STT endpoints (`/api/stt-session`), DataChannel caption broadcast, and OpenRouter AI with 4-tier automatic model fallback. |
 | **Persistent Reports & Export** | Durable room chat, deduplicated transcripts, and dedicated post-call report pages (`/meetings/[id]`) with one-click Markdown and TXT export. |
 | **Built-In Interactive `/docs`** | 11 structured documentation guides across 4 sectors featuring instant `⌘K` search, interactive motion graphics, Dark/Light themes, and copyable API snippets. |
@@ -268,8 +268,8 @@ flowchart LR
 
 | Route | Methods | Auth | Responsibility |
 | :--- | :--- | :--- | :--- |
-| `/api/create-room` | `POST` | Session Cookie | Registers room host UID and mode (`standard` or `important` Spaces) |
-| `/api/get-token` | `POST` | Optional Session | Mints WebRTC SFU JWT, geo-ranked `fallbackUrls`, `expiresAt`, and `roomAuthToken` |
+| `/api/create-room` | `POST` | Guest (Normal) / Session (Important) | Creates a normal call (Guest or signed-in) or Important Spaces room (signed-in only) |
+| `/api/get-token` | `POST` | Guest (Normal) / Session (Important) | Mints WebRTC SFU JWT, geo-ranked `fallbackUrls`, `expiresAt`, and `roomAuthToken` (401 for guests on Important calls) |
 | `/api/extend-token` | `POST` | Room Bearer | Proactively extends an active WebRTC token before hard expiry |
 | `/api/update-participant` | `POST` | Host / Co-Host | Promotes/demotes Spaces roles (`listener`, `speaker`, `cohost`) & SFU publish grants |
 | `/api/mute` | `POST` | Host / Co-Host | Server-enforced remote microphone/camera mute |

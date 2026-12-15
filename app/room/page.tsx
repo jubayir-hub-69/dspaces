@@ -463,6 +463,7 @@ function RoomContent() {
   const [roomRegion, setRoomRegion] = useState("");
   const [tokenExpiresAt, setTokenExpiresAt] = useState("");
   const [errorMsg, setErrorMsg] = useState("");
+  const [requiresAuth, setRequiresAuth] = useState(false);
   const [detectedImportant, setDetectedImportant] = useState(false);
   const [joinRole, setJoinRole] = useState("");
   const [isAdmin, setIsAdmin] = useState(false);
@@ -574,8 +575,13 @@ function RoomContent() {
           if (data.important) setDetectedImportant(true);
           if (data.role) setJoinRole(data.role);
           setIsAdmin(data.isAdmin === true);
+          setRequiresAuth(false);
           setErrorMsg("");
         } else {
+          if (res.status === 401 && data.requiresAuth) {
+            setRequiresAuth(true);
+            setDetectedImportant(true);
+          }
           setErrorMsg(data.error || "Failed to fetch room connection token.");
         }
       } catch {
@@ -1137,8 +1143,51 @@ function RoomContent() {
   };
 
   // =========================================================================
-  // 1. Error State
+  // 1. Auth Required Gate (Important Spaces Calls) & Error State
   // =========================================================================
+  if (requiresAuth) {
+    const signInUrl = `/?id=${encodeURIComponent(roomId)}&mode=important`;
+    return (
+      <div className="min-h-screen bg-[#07080F] text-slate-100 flex items-center justify-center p-4 sm:p-6 relative overflow-hidden">
+        <div className="bg-aurora bg-aurora-static bg-aurora-subtle" />
+        <div className="relative z-10 max-w-md w-full rounded-3xl border border-amber-500/30 bg-[#0E1019]/95 backdrop-blur-2xl p-7 sm:p-8 text-center space-y-5 shadow-2xl animate-enter">
+          <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl border border-amber-400/35 bg-amber-500/15 text-amber-300 shadow-[0_0_24px_rgba(245,158,11,0.2)]">
+            <svg className="w-7 h-7" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z" />
+            </svg>
+          </div>
+          <div className="space-y-2">
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-amber-400/35 bg-amber-500/15 px-3 py-1 text-[11px] font-bold uppercase tracking-wider text-amber-300">
+              Important Spaces Call · {roomId}
+            </span>
+            <h1 className="font-display text-2xl font-bold tracking-tight text-white">
+              Sign in required
+            </h1>
+            <p className="text-sm text-slate-400 leading-relaxed">
+              {errorMsg || "Important Spaces calls are protected. Sign in with Email or Solana Wallet to join."}
+            </p>
+          </div>
+          <div className="flex flex-col sm:flex-row gap-2.5 pt-1">
+            <button
+              type="button"
+              onClick={() => router.push(signInUrl)}
+              className="btn-primary flex-1 h-12 px-5 text-sm"
+            >
+              Sign In with Email or Wallet →
+            </button>
+            <button
+              type="button"
+              onClick={() => router.push("/")}
+              className="btn-secondary h-12 px-4 text-sm"
+            >
+              Home
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   if (errorMsg) {
     return (
       <div className="min-h-screen bg-[#07080F] text-slate-100 flex items-center justify-center p-6">
@@ -1407,7 +1456,7 @@ function RoomContent() {
         </div>
 
         {/* Right Topbar Controls */}
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
           {/* Emoji Reaction Picker */}
           <div className="relative">
             <button
@@ -1462,7 +1511,7 @@ function RoomContent() {
           <button
             type="button"
             onClick={() => setSideTab((cur) => (cur === "ai" ? null : "ai"))}
-            className={`inline-flex items-center gap-1.5 h-9 px-3.5 rounded-xl border text-xs font-bold transition-all ${
+            className={`inline-flex items-center gap-1.5 h-9 px-3 sm:px-3.5 rounded-xl border text-xs font-bold whitespace-nowrap shrink-0 transition-all ${
               sideTab === "ai"
                 ? "border-cyan-400 bg-cyan-400 text-slate-950 shadow-lg shadow-cyan-500/20"
                 : "border-cyan-400/35 bg-cyan-500/12 text-cyan-300 hover:bg-cyan-500/20"

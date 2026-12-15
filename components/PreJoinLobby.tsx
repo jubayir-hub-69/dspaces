@@ -229,7 +229,7 @@ export function PreJoinLobby({
           </span>
         </Link>
 
-        <div className="flex items-center gap-2.5">
+        <div className="flex items-center gap-2 shrink-0">
           <button
             type="button"
             onClick={() => {
@@ -237,16 +237,20 @@ export function PreJoinLobby({
               setCopied(true);
               setTimeout(() => setCopied(false), 1800);
             }}
-            className="btn-secondary px-3.5 py-2 text-xs"
+            className="btn-secondary h-9 px-3 text-xs whitespace-nowrap"
           >
             {copied ? (
-              <span className="text-emerald-400 font-semibold">✓ Link copied</span>
+              <span className="text-emerald-400 font-semibold">✓ Copied</span>
             ) : (
-              <span>🔗 Copy invite link</span>
+              <>
+                <span className="hidden sm:inline">🔗 Copy invite link</span>
+                <span className="sm:hidden">🔗 Invite</span>
+              </>
             )}
           </button>
-          <Link href="/" className="btn-secondary px-3.5 py-2 text-xs">
-            ← Dashboard
+          <Link href="/" className="btn-secondary h-9 px-3 text-xs whitespace-nowrap">
+            <span className="hidden sm:inline">← Home</span>
+            <span className="sm:hidden">← Back</span>
           </Link>
         </div>
       </header>

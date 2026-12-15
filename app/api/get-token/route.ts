@@ -42,6 +42,19 @@ export async function POST(req: Request) {
 
     const roomState = await getRoomState(roomName);
     const important = roomState?.mode === "important" || body.mode === "important";
+
+    // Important Spaces calls strictly require an authenticated Email or Solana Wallet session.
+    if (important && !session) {
+      return NextResponse.json(
+        {
+          error: "Important Spaces calls require signing in with Email or Solana Wallet.",
+          requiresAuth: true,
+          important: true,
+        },
+        { status: 401 }
+      );
+    }
+
     const role: MeetingRole = roleForParticipant(roomState, identity, important);
     const isAdmin = role === "host" || role === "supreme_host";
     const isCoHost = role === "cohost";
