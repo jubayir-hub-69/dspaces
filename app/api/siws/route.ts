@@ -2,8 +2,16 @@ import { NextResponse } from "next/server";
 import { randomBytes } from "crypto";
 import { verifySignIn } from "@solana/wallet-standard-util";
 import { kvDel, kvGet, kvSet } from "../../../lib/kv";
-import { findAccountRecord, upsertAccountRecord } from "../../../lib/identity-store";
-import { deriveUserId, setSessionCookie } from "../../../lib/session";
+import {
+  bindIdentity,
+  findAccountByUid,
+  findOrCreateAccountForLogin,
+  IdentityConflictError,
+  normalizeIdentity,
+  resolveIdentityOwner,
+  takenError,
+} from "../../../lib/identity-store";
+import { getServerSession, setSessionCookie } from "../../../lib/session";
 import {
   buildClientSignInInput,
   deserializeSignInOutput,
@@ -48,7 +56,7 @@ export async function POST(req: Request) {
       return NextResponse.json({ success: false, error: "Missing SIWS payload." }, { status: 400 });
     }
 
-    const stored = await kvGet<{ nonce: string }>(nonceKey(input.nonce));
+    const stored = await kvGet<{ nonce: string; domain?: string }>(nonceKey(input.nonce));
     if (!stored) {
       return NextResponse.json(
         { success: false, error: "SIWS challenge expired or already used. Please try signing in again." },
@@ -56,6 +64,13 @@ export async function POST(req: Request) {
       );
     }
     await kvDel(nonceKey(input.nonce));
+
+    if (stored.domain && input.domain && stored.domain !== input.domain) {
+      return NextResponse.json(
+        { success: false, error: "SIWS challenge domain mismatch. Please try signing in again." },
+        { status: 401 }
+      );
+    }
 
     const output = deserializeSignInOutput(rawOutput);
     if (!verifySignIn(input, output)) {
@@ -65,16 +80,86 @@ export async function POST(req: Request) {
       );
     }
 
-    const wallet = output.account.address;
-    const existing = await findAccountRecord({ wallet });
-    const account =
-      existing ||
-      (await upsertAccountRecord({
-        uid: deriveUserId({ wallet }),
-        wallet,
-        primary_auth: "wallet",
-        name: wallet.slice(0, 6),
-      }));
+    const wallet = normalizeIdentity("wallet", output.account.address);
+    const session = await getServerSession();
+    const sessionAccount = session ? await findAccountByUid(session.uid) : null;
+
+    // When an active session exists, treat SIWS as an authenticated bind/verify on sessionAccount.uid.
+    // Never silently switch sessions or overwrite the cookie on conflict.
+    if (sessionAccount) {
+      const walletOwner = await resolveIdentityOwner("wallet", wallet);
+
+      if (walletOwner) {
+        if (walletOwner.uid === sessionAccount.uid) {
+          const res = NextResponse.json({
+            success: true,
+            address: wallet,
+            network: SIWS_CHAIN_ID,
+            account: walletOwner,
+            linked: true,
+          });
+          setSessionCookie(res, {
+            uid: walletOwner.uid,
+            email: walletOwner.email,
+            wallet: walletOwner.wallet,
+            primaryAuth: walletOwner.primary_auth,
+          });
+          return res;
+        }
+
+        return NextResponse.json(
+          {
+            success: false,
+            error: takenError("wallet"),
+            code: "IDENTITY_TAKEN",
+          },
+          { status: 409 }
+        );
+      }
+
+      if (sessionAccount.wallet && normalizeIdentity("wallet", sessionAccount.wallet) !== wallet) {
+        return NextResponse.json(
+          {
+            success: false,
+            error: "Your account already has a linked Solana wallet. Sign out first to switch accounts.",
+            code: "SLOT_ALREADY_BOUND",
+          },
+          { status: 409 }
+        );
+      }
+
+      try {
+        const account = await bindIdentity(sessionAccount.uid, "wallet", wallet);
+        const res = NextResponse.json({
+          success: true,
+          address: wallet,
+          network: SIWS_CHAIN_ID,
+          account,
+          linked: true,
+        });
+        setSessionCookie(res, {
+          uid: account.uid,
+          email: account.email,
+          wallet: account.wallet,
+          primaryAuth: account.primary_auth,
+        });
+        return res;
+      } catch (err) {
+        if (err instanceof IdentityConflictError) {
+          return NextResponse.json(
+            { success: false, error: err.message, code: err.code },
+            { status: 409 }
+          );
+        }
+        throw err;
+      }
+    }
+
+    // No active server session: resolve canonical owner via idx_wallet_<W> or create a new wallet account.
+    // If W is already bound to an Email-primary account, this resolves to that canonical uid without creating a duplicate.
+    const { account } = await findOrCreateAccountForLogin("wallet", wallet, {
+      name: wallet.slice(0, 6),
+    });
 
     const res = NextResponse.json({
       success: true,
@@ -92,6 +177,12 @@ export async function POST(req: Request) {
 
     return res;
   } catch (error: unknown) {
+    if (error instanceof IdentityConflictError) {
+      return NextResponse.json(
+        { success: false, error: error.message, code: error.code },
+        { status: 409 }
+      );
+    }
     const message = error instanceof Error ? error.message : "SIWS verification failed.";
     return NextResponse.json({ success: false, error: message }, { status: 500 });
   }

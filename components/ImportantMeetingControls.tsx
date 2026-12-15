@@ -92,15 +92,19 @@ export function ImportantMeetingControls({
       all.find((p) => /\(Host\)\s*$/.test(p.identity))?.identity ||
       (isHost ? room.localParticipant.identity : undefined);
 
-    setPeople(
-      all.map((p) => ({
-        identity: p.identity,
-        name: p.name || p.identity,
-        isLocal: p.sid === room.localParticipant.sid,
-        canPublish: p.permissions?.canPublish === true,
-        role: deriveRole(p.identity, p.metadata, p.permissions?.canPublish === true, hostGuess),
-      }))
+    const mapped: Person[] = all.map((p) => ({
+      identity: p.identity,
+      name: p.name || p.identity,
+      isLocal: p.sid === room.localParticipant.sid,
+      canPublish: p.permissions?.canPublish === true,
+      role: deriveRole(p.identity, p.metadata, p.permissions?.canPublish === true, hostGuess),
+    }));
+    setPeople(mapped);
+    // Prune stale raised hands if a participant left or was promoted to speaker
+    const eligibleListenerIds = new Set(
+      mapped.filter((p) => !p.canPublish && p.role === "listener").map((p) => p.identity)
     );
+    setRaisedHands((prev) => prev.filter((hand) => eligibleListenerIds.has(hand.identity)));
     setLocalMetaVersion((n) => n + 1);
   }, [room, isHost]);
 
@@ -219,12 +223,19 @@ export function ImportantMeetingControls({
     };
   }, [room, isManager]);
 
-  const raiseHand = useCallback(() => {
-    if (!room?.localParticipant || handRaised) return;
+  const toggleRaiseHand = useCallback(() => {
+    if (!room?.localParticipant) return;
+    const identity = room.localParticipant.identity;
+    if (handRaised) {
+      sendMessage({ type: "HAND_RESOLVED", identity });
+      setHandRaised(false);
+      showDynamicToast("Hand lowered.");
+      return;
+    }
     const payload: MeetingMessage = {
       type: "RAISE_HAND",
-      identity: room.localParticipant.identity,
-      name: room.localParticipant.name || room.localParticipant.identity,
+      identity,
+      name: room.localParticipant.name || identity,
     };
     sendMessage(payload);
     setHandRaised(true);
@@ -346,15 +357,52 @@ export function ImportantMeetingControls({
                 {remotes.length === 0 && (
                   <p className="text-xs text-slate-500 py-2">No other participants yet.</p>
                 )}
-                {remotes.map((person) => (
-                  <div
-                    key={person.identity}
-                    className="flex items-center justify-between gap-2 rounded-lg bg-white/[0.03] px-2.5 py-2 text-xs"
-                  >
-                    <span className="font-medium text-slate-200 truncate">{person.name}</span>
-                    <span className="text-slate-400 shrink-0">{roleLabel(person.role)}</span>
-                  </div>
-                ))}
+                {remotes.map((person) => {
+                  const canManageTarget =
+                    person.role !== "supreme_host" &&
+                    (isSupremeHost || (isCoHostUser && person.role !== "cohost"));
+                  const isSpeakerLike = person.role === "speaker" || person.role === "cohost";
+                  return (
+                    <div
+                      key={person.identity}
+                      className="flex items-center justify-between gap-2 rounded-lg bg-white/[0.03] px-2.5 py-2 text-xs"
+                    >
+                      <div className="min-w-0">
+                        <div className="font-medium text-slate-200 truncate">{person.name}</div>
+                        <div className="text-[11px] text-slate-400">{roleLabel(person.role)}</div>
+                      </div>
+                      {canManageTarget && (
+                        <button
+                          type="button"
+                          disabled={
+                            busyIdentity === `allow:${person.identity}` ||
+                            busyIdentity === `demote:${person.identity}`
+                          }
+                          onClick={() =>
+                            isSpeakerLike
+                              ? void runAction(
+                                  person.identity,
+                                  "demote",
+                                  `Moved ${person.name} to audience`
+                                )
+                              : void runAction(
+                                  person.identity,
+                                  "allow",
+                                  `Invited ${person.name} to stage`
+                                )
+                          }
+                          className={`rounded-lg px-2 py-1 text-[11px] font-semibold shrink-0 disabled:opacity-50 ${
+                            isSpeakerLike
+                              ? "border border-white/15 bg-white/5 text-slate-200 hover:border-rose-400/40"
+                              : "bg-amber-400/90 text-black hover:bg-amber-300"
+                          }`}
+                        >
+                          {isSpeakerLike ? "Demote" : "Invite"}
+                        </button>
+                      )}
+                    </div>
+                  );
+                })}
               </div>
             </div>
           )}
@@ -365,16 +413,15 @@ export function ImportantMeetingControls({
         <div className="important-meeting-dock">
           <button
             type="button"
-            onClick={raiseHand}
-            disabled={handRaised}
+            onClick={toggleRaiseHand}
             className={`inline-flex items-center gap-2 rounded-full px-4 py-2 text-xs font-bold shadow-lg transition-all ${
               handRaised
-                ? "border border-amber-400/35 bg-amber-500/20 text-amber-200 cursor-default"
+                ? "border border-amber-400/45 bg-amber-500/20 text-amber-200 hover:bg-amber-500/30"
                 : "btn-spaces"
             }`}
           >
             <span className={handRaised ? "motion-safe:animate-bounce" : ""}>✋</span>
-            <span>{handRaised ? "Hand raised · Waiting" : "Raise hand to speak"}</span>
+            <span>{handRaised ? "Hand raised · Tap to lower" : "Raise hand to speak"}</span>
           </button>
         </div>
       )}

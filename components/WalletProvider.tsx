@@ -71,18 +71,6 @@ async function verifySiws(input: SolanaSignInInput, output: SolanaSignInOutput) 
 function WalletModalEnhancer() {
   useEffect(() => {
     const enhance = () => {
-      const title = document.querySelector(".wallet-adapter-modal-title");
-      if (title && !title.querySelector("[data-dspaces-mainnet]")) {
-        const badge = document.createElement("span");
-        badge.setAttribute("data-dspaces-mainnet", "true");
-        badge.className = "dspaces-wallet-mainnet";
-        const dot = document.createElement("span");
-        dot.className = "dspaces-wallet-mainnet-dot";
-        dot.setAttribute("aria-hidden", "true");
-        badge.appendChild(dot);
-        badge.appendChild(document.createTextNode("Mainnet"));
-        title.appendChild(badge);
-      }
       const closeBtn = document.querySelector(".wallet-adapter-modal-button-close");
       if (closeBtn && !closeBtn.getAttribute("aria-label")) {
         closeBtn.setAttribute("aria-label", "Close wallet selector");

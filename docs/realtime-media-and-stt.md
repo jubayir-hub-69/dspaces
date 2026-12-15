@@ -55,7 +55,7 @@ Expected healthy response:
 ```json
 {
   "ok": true,
-  "storage": { "healthy": true, "backend": "vercel-blob" },
+  "storage": { "provider": "blob", "durable": true, "healthy": true },
   "media": { "configured": true, "network": "decentralized-sfu" },
   "ai": {
     "provider": "openrouter",

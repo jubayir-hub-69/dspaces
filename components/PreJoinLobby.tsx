@@ -237,7 +237,7 @@ export function PreJoinLobby({
               setCopied(true);
               setTimeout(() => setCopied(false), 1800);
             }}
-            className="btn-secondary h-9 px-3 text-xs whitespace-nowrap"
+            className="inline-flex items-center justify-center gap-1.5 h-9 px-3 rounded-xl border border-white/15 bg-white/[0.06] text-xs font-semibold text-slate-100 hover:bg-white/[0.12] hover:border-white/25 transition-colors whitespace-nowrap"
           >
             {copied ? (
               <span className="text-emerald-400 font-semibold">✓ Copied</span>
@@ -248,7 +248,10 @@ export function PreJoinLobby({
               </>
             )}
           </button>
-          <Link href="/" className="btn-secondary h-9 px-3 text-xs whitespace-nowrap">
+          <Link
+            href="/"
+            className="inline-flex items-center justify-center gap-1.5 h-9 px-3 rounded-xl border border-white/15 bg-white/[0.06] text-xs font-semibold text-slate-100 hover:bg-white/[0.12] hover:border-white/25 transition-colors whitespace-nowrap"
+          >
             <span className="hidden sm:inline">← Home</span>
             <span className="sm:hidden">← Back</span>
           </Link>
@@ -256,7 +259,7 @@ export function PreJoinLobby({
       </header>
 
       {/* Main Two-Column Pre-join Studio */}
-      <main className="relative z-10 flex-1 max-w-5xl w-full mx-auto px-4 sm:px-6 py-8 sm:py-12 flex items-center">
+      <main className="relative z-10 flex-1 max-w-5xl w-full mx-auto px-4 sm:px-6 py-6 sm:py-10 flex items-center">
         <form
           onSubmit={handleEnterRoom}
           className="w-full grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-8 items-center animate-enter"
@@ -359,7 +362,7 @@ export function PreJoinLobby({
 
             {/* Live 12-Bar Mic Level Meter */}
             {canPublishOnEntry && (
-              <div className="rounded-xl border border-white/[0.08] bg-[#0E1019] px-4 py-2.5 flex items-center justify-between gap-3 text-xs">
+              <div className="rounded-xl border border-white/[0.08] bg-[#0E1019] px-4 py-2.5 flex flex-wrap items-center justify-between gap-2.5 text-xs">
                 <span className="text-slate-400 font-medium">
                   {micEnabled ? "Mic input check — speak to test" : "Microphone muted on entry"}
                 </span>
@@ -389,7 +392,7 @@ export function PreJoinLobby({
           </div>
 
           {/* Right 5 Cols: Room Details, Device Selectors & Join CTA */}
-          <div className="lg:col-span-5 rounded-2xl border border-white/[0.08] bg-[#0E1019]/90 backdrop-blur-xl p-6 space-y-5">
+          <div className="lg:col-span-5 rounded-2xl border border-white/[0.08] bg-[#0E1019]/90 backdrop-blur-xl p-5 sm:p-6 space-y-5">
             <div>
               <div className="flex flex-wrap items-center gap-2 mb-2">
                 <span className="rounded-lg border border-cyan-400/30 bg-cyan-500/10 px-2.5 py-0.5 font-mono text-xs font-bold text-cyan-300">

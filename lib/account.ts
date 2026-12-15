@@ -3,7 +3,8 @@ export type PrimaryAuth = "email" | "wallet";
 export function getDb(): any[] {
   if (typeof window === "undefined") return [];
   try {
-    return JSON.parse(localStorage.getItem("dspaces_db") || "[]");
+    const parsed = JSON.parse(localStorage.getItem("dspaces_db") || "[]");
+    return Array.isArray(parsed) ? parsed : [];
   } catch {
     return [];
   }
@@ -23,7 +24,9 @@ export function normalizeEmail(email: string) {
 
 export function isSameAccount(a: any, b: any) {
   if (!a || !b) return false;
-  if (a.uid && b.uid && a.uid === b.uid) return true;
+  if (a.uid && b.uid) {
+    return a.uid === b.uid;
+  }
   if (a.email && b.email && normalizeEmail(a.email) === normalizeEmail(b.email)) return true;
   if (a.wallet && b.wallet && a.wallet === b.wallet) return true;
   return false;
@@ -41,7 +44,7 @@ export function isImageAvatar(avatar?: string | null) {
 }
 
 /**
- * Resize and compress user avatar to a compact 160x160 WebP/JPEG data URL (~8–15KB)
+ * Resize and compress user avatar to a compact 160x160 WebP/JPEG data URL (~8-15KB)
  * so avatars never bloat localStorage, LiveKit metadata, or backend storage.
  */
 export async function compressAvatarFile(file: File, size = 160): Promise<string> {
@@ -111,9 +114,12 @@ export function withPrimaryAuth(acc: any, value: PrimaryAuth) {
 export function resolvePrimaryAuth(acc: any): PrimaryAuth {
   const stored = accountPrimaryAuth(acc) || readPrimaryAuthFlag();
   if (stored) return stored;
-  const sessionId = typeof window !== "undefined" ? localStorage.getItem("dspaces_active_session") : null;
+  const sessionId =
+    typeof window !== "undefined" ? localStorage.getItem("dspaces_active_session") : null;
   if (sessionId && acc?.wallet && sessionId === acc.wallet) return "wallet";
-  if (sessionId && acc?.email && sessionId === acc.email) return "email";
+  if (sessionId && acc?.email && normalizeEmail(sessionId) === normalizeEmail(acc.email)) {
+    return "email";
+  }
   if (acc?.wallet && !acc?.email) return "wallet";
   return "email";
 }
@@ -125,7 +131,9 @@ export function formatPrimaryIdentity(acc: any) {
     return `${acc.wallet.substring(0, 4)}...${acc.wallet.substring(acc.wallet.length - 4)}`;
   }
   if (primary === "email" && acc.email) return acc.email;
-  if (acc.wallet) return `${acc.wallet.substring(0, 4)}...${acc.wallet.substring(acc.wallet.length - 4)}`;
+  if (acc.wallet) {
+    return `${acc.wallet.substring(0, 4)}...${acc.wallet.substring(acc.wallet.length - 4)}`;
+  }
   return acc.email || "";
 }
 
@@ -138,8 +146,11 @@ export function emailTakenByOther(email: string, current?: any) {
 }
 
 export function walletTakenByOther(wallet: string, current?: any) {
-  if (!wallet) return false;
-  return getDb().some((a: any) => a.wallet && a.wallet === wallet && !isSameAccount(a, current));
+  const trimmed = (wallet || "").trim();
+  if (!trimmed) return false;
+  return getDb().some(
+    (a: any) => a.wallet && String(a.wallet).trim() === trimmed && !isSameAccount(a, current)
+  );
 }
 
 export async function checkEmailAvailable(
@@ -159,26 +170,39 @@ export async function checkEmailAvailable(
         action: "CHECK",
         type: "email",
         value: normalized,
-        currentEmail: current?.email || null,
-        currentWallet: current?.wallet || null,
       }),
     });
     const data = await readJsonSafe(res);
-    if (data.isUsed) {
-      return { ok: false, error: data.error || "This email is already connected to another account." };
+    if (!res.ok || data.success === false) {
+      return {
+        ok: false,
+        error:
+          (typeof data.error === "string" && data.error.trim()) ||
+          "Could not verify email availability. Please try again.",
+      };
     }
+    if (data.isUsed) {
+      return {
+        ok: false,
+        error: data.error || "This email is already connected to another account.",
+      };
+    }
+    return { ok: true };
   } catch {
-    // Fall back to local check if offline
+    return {
+      ok: false,
+      error: "Could not verify email availability with the server. Please try again.",
+    };
   }
-  return { ok: true };
 }
 
 export async function checkWalletAvailable(
   wallet: string,
   current?: any
 ): Promise<{ ok: boolean; error?: string }> {
-  if (!wallet) return { ok: false, error: "Missing wallet address." };
-  if (walletTakenByOther(wallet, current)) {
+  const trimmed = (wallet || "").trim();
+  if (!trimmed) return { ok: false, error: "Missing wallet address." };
+  if (walletTakenByOther(trimmed, current)) {
     return { ok: false, error: "This wallet is already used in another account." };
   }
   try {
@@ -188,47 +212,55 @@ export async function checkWalletAvailable(
       body: JSON.stringify({
         action: "CHECK",
         type: "wallet",
-        value: wallet,
-        currentEmail: current?.email || null,
-        currentWallet: current?.wallet || null,
+        value: trimmed,
       }),
     });
     const data = await readJsonSafe(res);
-    if (data.isUsed) {
-      return { ok: false, error: data.error || "This wallet is already used in another account." };
+    if (!res.ok || data.success === false) {
+      return {
+        ok: false,
+        error:
+          (typeof data.error === "string" && data.error.trim()) ||
+          "Could not verify wallet availability. Please try again.",
+      };
     }
+    if (data.isUsed) {
+      return {
+        ok: false,
+        error: data.error || "This wallet is already used in another account.",
+      };
+    }
+    return { ok: true };
   } catch {
-    // Fall back to local check if offline
+    return {
+      ok: false,
+      error: "Could not verify wallet availability with the server. Please try again.",
+    };
   }
-  return { ok: true };
 }
 
 export async function linkIdentityOnServer(
   type: "email" | "wallet",
   value: string,
-  current?: any
+  _current?: any
 ): Promise<{ ok: boolean; error?: string; account?: any }> {
-  const payload = {
-    action: "LINK",
-    type,
-    value,
-    currentEmail: current?.email || null,
-    currentWallet: current?.wallet || null,
-    primary_auth: accountPrimaryAuth(current),
-    name: current?.name,
-  };
+  const normalized = type === "email" ? normalizeEmail(value) : (value || "").trim();
   try {
     const res = await fetch("/api/global-db", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
+      body: JSON.stringify({
+        action: "LINK",
+        type,
+        value: normalized,
+      }),
     });
     const data = await readJsonSafe(res);
     if (!res.ok || !data.success) {
       return {
         ok: false,
         error:
-          data.error ||
+          (typeof data.error === "string" && data.error.trim()) ||
           (type === "email"
             ? "This email is already connected to another account."
             : "This wallet is already used in another account."),
@@ -240,35 +272,82 @@ export async function linkIdentityOnServer(
   }
 }
 
+/**
+ * Merge authoritative server account record into localStorage `dspaces_db`.
+ * Server fields strictly win over local fallback; never fabricates missing fields
+ * and drops any conflicting or duplicate local rows that share uid, email, or wallet.
+ */
 export function mergeServerAccount(serverAcc: any, fallback?: any) {
   if (!serverAcc && !fallback) return null;
-  const merged = {
-    ...(fallback || {}),
-    ...(serverAcc || {}),
-    uid: serverAcc?.uid || fallback?.uid,
-    email: serverAcc?.email || fallback?.email || null,
-    wallet: serverAcc?.wallet || fallback?.wallet || null,
-    name:
-      serverAcc?.name ||
-      fallback?.name ||
-      (serverAcc?.email ? String(serverAcc.email).split("@")[0] : ""),
-    avatar: serverAcc?.avatar || fallback?.avatar || "",
+
+  const hasServer = !!serverAcc && typeof serverAcc === "object";
+  const sameFallback =
+    !!fallback &&
+    typeof fallback === "object" &&
+    (!hasServer || !serverAcc.uid || !fallback.uid || serverAcc.uid === fallback.uid);
+
+  const safeFallback = sameFallback ? fallback : null;
+
+  const uid = (hasServer ? serverAcc.uid : undefined) || safeFallback?.uid || undefined;
+
+  const rawEmail =
+    hasServer && "email" in serverAcc
+      ? serverAcc.email
+      : !hasServer
+        ? safeFallback?.email
+        : null;
+  const rawWallet =
+    hasServer && "wallet" in serverAcc
+      ? serverAcc.wallet
+      : !hasServer
+        ? safeFallback?.wallet
+        : null;
+
+  const email = rawEmail ? normalizeEmail(String(rawEmail)) : null;
+  const wallet = rawWallet ? String(rawWallet).trim() : null;
+
+  const serverAvatar =
+    hasServer && serverAcc.avatar !== undefined
+      ? isImageAvatar(serverAcc.avatar)
+        ? serverAcc.avatar
+        : ""
+      : undefined;
+  const fallbackAvatar =
+    safeFallback && isImageAvatar(safeFallback.avatar) ? safeFallback.avatar : "";
+
+  const name =
+    (hasServer && typeof serverAcc.name === "string" && serverAcc.name.trim()) ||
+    (safeFallback && typeof safeFallback.name === "string" && safeFallback.name.trim()) ||
+    (email ? email.split("@")[0] : wallet ? wallet.slice(0, 6) : "User");
+
+  const mergedBase = {
+    ...(safeFallback || {}),
+    ...(hasServer ? serverAcc : {}),
+    uid,
+    email,
+    wallet,
+    name,
+    avatar: serverAvatar !== undefined ? serverAvatar : fallbackAvatar,
   };
+
   const primary =
-    serverAcc?.primary_auth ||
-    fallback?.primary_auth ||
-    fallback?.primaryAuth ||
-    resolvePrimaryAuth(merged);
-  const next = withPrimaryAuth(merged, primary);
+    (hasServer ? accountPrimaryAuth(serverAcc) : null) ||
+    (safeFallback ? accountPrimaryAuth(safeFallback) : null) ||
+    resolvePrimaryAuth(mergedBase);
+
+  const next = withPrimaryAuth(mergedBase, primary);
 
   const db = getDb();
-  const idx = db.findIndex((a: any) => isSameAccount(a, next));
-  if (idx >= 0) {
-    db[idx] = { ...db[idx], ...next };
-  } else {
-    db.unshift(next);
-  }
-  saveDb(db);
+  // Drop every existing row that matches this uid, email, or wallet (including stale/different-uid duplicates).
+  const cleaned = db.filter((row: any) => {
+    if (!row || typeof row !== "object") return false;
+    if (next.uid && row.uid && row.uid === next.uid) return false;
+    if (next.email && row.email && normalizeEmail(row.email) === next.email) return false;
+    if (next.wallet && row.wallet && String(row.wallet).trim() === next.wallet) return false;
+    return true;
+  });
+
+  saveDb([next, ...cleaned]);
   writePrimaryAuthFlag(primary);
   return next;
 }
@@ -276,6 +355,7 @@ export function mergeServerAccount(serverAcc: any, fallback?: any) {
 export async function fetchServerSessionAccount() {
   try {
     const res = await fetch("/api/session", { cache: "no-store" });
+    if (!res.ok) return null;
     const data = await readJsonSafe(res);
     if (data.authenticated && data.account) {
       return data.account;
@@ -294,31 +374,26 @@ export async function clearServerSession() {
   }
 }
 
-export async function fetchServerAccount(opts: { email?: string | null; wallet?: string | null }) {
-  const email = opts.email || null;
-  const wallet = opts.wallet || null;
-  const type = email ? "email" : "wallet";
-  const value = email || wallet;
-  if (!value) return null;
+export async function fetchServerAccount(_opts?: {
+  email?: string | null;
+  wallet?: string | null;
+}) {
   try {
     const res = await fetch("/api/global-db", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         action: "GET_ACCOUNT",
-        type,
-        value,
-        currentEmail: email,
-        currentWallet: wallet,
       }),
     });
+    if (!res.ok) return null;
     const data = await readJsonSafe(res);
     const account = data.account || null;
     if (!account) return null;
     return {
       ...account,
-      email: account.email ?? email ?? null,
-      wallet: account.wallet ?? wallet ?? null,
+      email: account.email ? normalizeEmail(account.email) : null,
+      wallet: account.wallet ? String(account.wallet).trim() : null,
     };
   } catch {
     return null;

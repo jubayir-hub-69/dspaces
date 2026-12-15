@@ -25,9 +25,11 @@ export type LivePersonSummary = {
   identity: string;
   name: string;
   isLocal: boolean;
+  isHost: boolean;
   isSpeaking: boolean;
   micEnabled: boolean;
   camEnabled: boolean;
+  screenEnabled: boolean;
   roleLabel: string;
 };
 
@@ -73,20 +75,32 @@ export const RoomLiveBridge = memo(function RoomLiveBridge({
   const room = useRoomContext();
   const participants = useParticipants();
   const permissions = useLocalParticipantPermissions();
-  const canPublish = permissions?.canPublish !== false;
+  const canPublish = permissions?.canPublish === true;
 
   const [floating, setFloating] = useState<FloatingEmoji[]>([]);
+  const [mediaVersion, setMediaVersion] = useState(0);
   const seqRef = useRef(0);
+  const timersRef = useRef<Set<ReturnType<typeof setTimeout>>>(new Set());
   const toastRef = useRef(showDynamicToast);
   toastRef.current = showDynamicToast;
+
+  useEffect(() => {
+    const timers = timersRef.current;
+    return () => {
+      timers.forEach((t) => clearTimeout(t));
+      timers.clear();
+    };
+  }, []);
 
   const spawnEmoji = useCallback((emoji: string, sender: string) => {
     const id = ++seqRef.current;
     const leftPct = 18 + Math.random() * 64;
     setFloating((prev) => [...prev.slice(-14), { id, emoji, sender, leftPct }]);
-    setTimeout(() => {
+    const timer = setTimeout(() => {
+      timersRef.current.delete(timer);
       setFloating((prev) => prev.filter((item) => item.id !== id));
     }, 2300);
+    timersRef.current.add(timer);
   }, []);
 
   const { send: sendReactionPacket } = useDataChannel(REACTION_TOPIC);
@@ -192,6 +206,33 @@ export const RoomLiveBridge = memo(function RoomLiveBridge({
     };
   }, [room, spawnEmoji]);
 
+  // Keep People directory live on track mute/publish, screen share, speaking, and role changes
+  useEffect(() => {
+    if (!room) return;
+    const bump = () => setMediaVersion((n) => n + 1);
+    const events = [
+      "trackMuted",
+      "trackUnmuted",
+      "trackPublished",
+      "trackUnpublished",
+      "localTrackPublished",
+      "localTrackUnpublished",
+      "trackSubscribed",
+      "trackUnsubscribed",
+      "activeSpeakersChanged",
+      "participantMetadataChanged",
+      "participantPermissionsChanged",
+    ] as const;
+    for (const ev of events) {
+      room.on(ev as any, bump);
+    }
+    return () => {
+      for (const ev of events) {
+        room.off(ev as any, bump);
+      }
+    };
+  }, [room]);
+
   // Sync live participant directory for the People tab & header counter
   useEffect(() => {
     if (!room) return;
@@ -201,13 +242,17 @@ export const RoomLiveBridge = memo(function RoomLiveBridge({
       const isLocal = p.sid === room.localParticipant.sid;
       const micPub = p.getTrack(Track.Source.Microphone);
       const camPub = p.getTrack(Track.Source.Camera);
+      const screenPub = p.getTrack(Track.Source.ScreenShare);
       const micEnabled = !!(micPub?.track && !micPub.isMuted);
       const camEnabled = !!(camPub?.track && !camPub.isMuted);
+      const screenEnabled = !!(screenPub?.track && !screenPub.isMuted);
 
+      const personIsHost =
+        isHostRole(meta.role) || /\(Host\)\s*$/.test(p.identity) || (isLocal && isAdmin);
       let roleLabel = "Participant";
-      if (isHostRole(meta.role) || /\(Host\)\s*$/.test(p.identity) || (isLocal && isAdmin)) {
+      if (personIsHost) {
         roleLabel = "Host";
-      } else if (isManagerRole(meta.role)) {
+      } else if (isManagerRole(meta.role) || meta.isCoHost) {
         roleLabel = "Co-Host";
       } else if (isImportant) {
         roleLabel = p.permissions?.canPublish ? "Speaker" : "Listener";
@@ -217,36 +262,46 @@ export const RoomLiveBridge = memo(function RoomLiveBridge({
         identity: p.identity,
         name: (p.name || p.identity || "Guest").replace(/\s*\(You\)\s*$/i, "").trim(),
         isLocal,
+        isHost: personIsHost,
         isSpeaking: p.isSpeaking,
         micEnabled,
         camEnabled,
+        screenEnabled,
         roleLabel,
       };
     });
     onPeopleChange(mapped);
-  }, [isAdmin, isImportant, onPeopleChange, participants, room]);
+  }, [isAdmin, isImportant, mediaVersion, onPeopleChange, participants, room]);
 
   // Expose host mute / kick helpers to the People tab
   useEffect(() => {
     if (!room) return;
     onModerationRef.current = {
       mute: async (identity: string) => {
-        const p = room.getParticipantByIdentity(identity);
-        const audio = p?.getTrack(Track.Source.Microphone);
-        await muteParticipant({
-          room: roomId,
-          identity,
-          token,
-          serverUrl,
-          trackSid: audio?.trackSid,
-          type: "audio",
-        });
-        toastRef.current(`Muted ${p?.name || identity}`);
+        try {
+          const p = room.getParticipantByIdentity(identity);
+          const audio = p?.getTrack(Track.Source.Microphone);
+          await muteParticipant({
+            room: roomId,
+            identity,
+            token,
+            serverUrl,
+            trackSid: audio?.trackSid,
+            type: "audio",
+          });
+          toastRef.current(`Muted ${p?.name || identity}`);
+        } catch (error: unknown) {
+          toastRef.current(error instanceof Error ? error.message : "Failed to mute participant.");
+        }
       },
       kick: async (identity: string) => {
-        const p = room.getParticipantByIdentity(identity);
-        await kickParticipant({ room: roomId, identity, token, serverUrl });
-        toastRef.current(`Removed ${p?.name || identity} from the room`);
+        try {
+          const p = room.getParticipantByIdentity(identity);
+          await kickParticipant({ room: roomId, identity, token, serverUrl });
+          toastRef.current(`Removed ${p?.name || identity} from the room`);
+        } catch (error: unknown) {
+          toastRef.current(error instanceof Error ? error.message : "Failed to remove participant.");
+        }
       },
     };
     return () => {
@@ -274,7 +329,9 @@ export const RoomLiveBridge = memo(function RoomLiveBridge({
           .then(() => {
             toastRef.current(next ? "Microphone unmuted (M)" : "Microphone muted (M)");
           })
-          .catch(() => {});
+          .catch(() => {
+            toastRef.current("Could not toggle microphone. Check browser permissions.");
+          });
       } else if (key === "v") {
         e.preventDefault();
         const next = !room.localParticipant.isCameraEnabled;
@@ -283,7 +340,9 @@ export const RoomLiveBridge = memo(function RoomLiveBridge({
           .then(() => {
             toastRef.current(next ? "Camera turned on (V)" : "Camera turned off (V)");
           })
-          .catch(() => {});
+          .catch(() => {
+            toastRef.current("Could not toggle camera. Check browser permissions.");
+          });
       }
     };
     window.addEventListener("keydown", onKeyDown);

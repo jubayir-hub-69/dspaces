@@ -3,7 +3,6 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { AboutDspacesModal } from "./AboutDspacesModal";
 import { useTheme } from "./ThemeProvider";
 import { useToast } from "./ToastProvider";
 import {
@@ -68,11 +67,10 @@ export function AppShell({
   children,
 }: AppShellProps) {
   const router = useRouter();
-  const { isDark, scheme, setScheme } = useTheme();
+  const { scheme, setScheme } = useTheme();
   const { toast } = useToast();
 
   const [collapsed, setCollapsed] = useState(false);
-  const [aboutOpen, setAboutOpen] = useState(false);
   const [userMenuOpen, setUserMenuOpen] = useState(false);
   const [creatingMode, setCreatingMode] = useState<"" | "standard" | "important">("");
 
@@ -363,7 +361,7 @@ export function AppShell({
           ))}
         </nav>
 
-        <div className="p-3 border-t border-[var(--border-line)] space-y-1">
+        <div className="p-3 border-t border-[var(--border-line)]">
           <Link
             href="/docs"
             title={collapsed ? "Documentation" : undefined}
@@ -376,19 +374,6 @@ export function AppShell({
             </svg>
             {!collapsed && <span>Documentation</span>}
           </Link>
-          <button
-            type="button"
-            onClick={() => setAboutOpen(true)}
-            title={collapsed ? "Quick Guide" : undefined}
-            className={`w-full flex items-center gap-3 rounded-xl px-3 py-2 text-xs font-medium text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--hover-tint)] transition-colors ${
-              collapsed ? "justify-center px-0" : ""
-            }`}
-          >
-            <svg className="w-4 h-4 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
-            </svg>
-            {!collapsed && <span>Quick Guide</span>}
-          </button>
         </div>
       </aside>
 
@@ -472,7 +457,7 @@ export function AppShell({
               </button>
 
               {userMenuOpen && (
-                <div className="absolute right-0 top-12 w-60 rounded-xl border border-[var(--border-line)] bg-[var(--surface-1-solid)] p-2 shadow-2xl z-50 animate-enter">
+                <div className="absolute right-0 top-12 w-60 max-w-[calc(100vw-2rem)] rounded-xl border border-[var(--border-line)] bg-[var(--surface-1-solid)] p-2 shadow-2xl z-50 animate-enter">
                   <div className="px-2.5 py-2 border-b border-[var(--border-line)]">
                     <p className="text-sm font-semibold truncate">{userName}</p>
                     <p className="font-mono text-xs text-[var(--text-muted)] truncate">
@@ -517,7 +502,7 @@ export function AppShell({
                         setUserMenuOpen(false);
                         setConfirmLogoutOpen(true);
                       }}
-                      className="w-full flex items-center gap-2 rounded-lg px-2.5 py-2 text-xs font-semibold text-rose-500 hover:bg-rose-500/12 transition-colors"
+                      className="w-full flex items-center gap-2 rounded-lg px-2.5 py-2 text-xs font-semibold text-rose-600 dark:text-rose-400 hover:bg-rose-500/12 transition-colors"
                     >
                       <span>Sign out</span>
                     </button>
@@ -537,12 +522,12 @@ export function AppShell({
       {/* Clean Mobile Bottom Tab Bar */}
       <nav
         aria-label="Mobile navigation"
-        className="md:hidden fixed bottom-0 inset-x-0 z-30 h-16 border-t border-[var(--border-line)] bg-[var(--surface-1-solid)]/95 backdrop-blur-2xl px-4 flex items-center justify-around no-print"
+        className="md:hidden fixed bottom-0 inset-x-0 z-30 min-h-[4rem] pb-[env(safe-area-inset-bottom)] border-t border-[var(--border-line)] bg-[var(--surface-1-solid)]/95 backdrop-blur-2xl px-3 flex items-center justify-around no-print"
       >
         <Link
           href="/"
           aria-current={active === "home" ? "page" : undefined}
-          className={`flex flex-col items-center gap-0.5 px-3 py-1 text-xs font-medium ${
+          className={`flex flex-col items-center justify-center gap-0.5 min-w-[56px] min-h-[44px] px-2.5 py-1 text-xs font-medium ${
             active === "home" ? "text-[#7c5cff]" : "text-[var(--text-muted)]"
           }`}
         >
@@ -552,7 +537,7 @@ export function AppShell({
         <Link
           href="/meetings"
           aria-current={active === "meetings" || active === "reports" ? "page" : undefined}
-          className={`flex flex-col items-center gap-0.5 px-3 py-1 text-xs font-medium ${
+          className={`flex flex-col items-center justify-center gap-0.5 min-w-[56px] min-h-[44px] px-2.5 py-1 text-xs font-medium ${
             active === "meetings" || active === "reports"
               ? "text-[#7c5cff]"
               : "text-[var(--text-muted)]"
@@ -565,7 +550,7 @@ export function AppShell({
           type="button"
           onClick={() => void launchRoom("standard")}
           aria-label="Start new video room"
-          className="btn-primary -mt-5 h-12 w-12 rounded-2xl shadow-xl"
+          className="btn-primary -mt-5 h-12 w-12 rounded-2xl shadow-xl shrink-0"
         >
           <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2.4" d="M12 4v16m8-8H4" />
@@ -574,7 +559,7 @@ export function AppShell({
         <Link
           href="/profile"
           aria-current={active === "settings" ? "page" : undefined}
-          className={`flex flex-col items-center gap-0.5 px-3 py-1 text-xs font-medium ${
+          className={`flex flex-col items-center justify-center gap-0.5 min-w-[56px] min-h-[44px] px-2.5 py-1 text-xs font-medium ${
             active === "settings" ? "text-[#7c5cff]" : "text-[var(--text-muted)]"
           }`}
         >
@@ -760,8 +745,6 @@ export function AppShell({
           </button>
         </div>
       </dialog>
-
-      <AboutDspacesModal open={aboutOpen} onClose={() => setAboutOpen(false)} isDark={isDark} />
     </div>
   );
 }

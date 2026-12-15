@@ -42,8 +42,8 @@ Interactive version with copyable snippets: **https://dspaces.vercel.app/docs/ap
 
 | Method & Route | Auth | Purpose |
 | --- | --- | --- |
-| `POST /api/create-room` | Session Cookie | Creates a standard video room or moderated Spaces room (`mode: "important"`) and records the host. |
-| `POST /api/get-token` | Optional Session | Mints WebRTC SFU `token`, `url`, ranked `fallbackUrls`, `expiresAt`, and `roomAuthToken`. |
+| `POST /api/create-room` | Guest (Normal) / Session (Important) | Creates a standard video room (Guest or signed-in) or moderated Spaces room (`mode: "important"`, signed-in only) and records the host. |
+| `POST /api/get-token` | Guest (Normal) / Session (Important) | Mints WebRTC SFU `token`, `url`, ranked `fallbackUrls`, `expiresAt`, and `roomAuthToken` (returns `401` for guests on Important Spaces rooms). |
 | `POST /api/extend-token` | Room Bearer | Proactively refreshes a live WebRTC token before expiry. |
 | `POST /api/update-participant` | Host / Co-Host Bearer | Promotes or demotes Spaces participants (`listener`, `speaker`, `cohost`) and updates SFU publish grants. |
 | `POST /api/mute` | Host / Co-Host Bearer | Server-enforced remote microphone or camera mute for a participant. |

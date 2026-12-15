@@ -86,7 +86,7 @@ const steps = [
   {
     n: "03",
     title: "Collaborate with AI & Stage controls",
-    body: "Invite teammates with one link, react live, manage raised hands in Spaces mode, and export bilingual AI reports.",
+    body: "Invite teammates with one link, react live, manage raised hands in Spaces mode, and export AI reports.",
   },
 ];
 
@@ -162,8 +162,8 @@ export function AboutDspacesModal({ open, onClose }: AboutDspacesModalProps) {
       <div className="flex max-h-[90dvh] flex-col">
         <div className="flex items-start justify-between gap-4 border-b border-[var(--border-line)] px-6 pt-6 pb-4">
           <div>
-            <p className="text-xs font-semibold uppercase tracking-[0.18em] text-cyan-400 mb-1">
-              Platform Guide
+            <p className="text-xs font-semibold uppercase tracking-[0.18em] text-[var(--accent-cyan-text)] mb-1">
+              Platform Overview
             </p>
             <h1 id="about-dspaces-title" className="font-display text-2xl sm:text-3xl font-bold tracking-tight">
               About{" "}
@@ -239,81 +239,6 @@ export function AboutDspacesModal({ open, onClose }: AboutDspacesModalProps) {
               Camera, microphone, and screen sharing stay strictly under your control. Whenever live transcription is active, a clear indicator appears in the room header for participants.
             </p>
           </section>
-
-          <section className="rounded-xl border border-[var(--border-line)] bg-[var(--surface-2)] p-5">
-            <p className="text-xs font-semibold uppercase tracking-[0.16em] text-cyan-400 mb-1">
-              Creator & Community
-            </p>
-            <h2 className="font-display text-base font-bold mb-3.5">
-              Built by JUBAYIR · Connect & Feedback
-            </h2>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-              <a
-                href="https://jubayir-69.vercel.app/"
-                target="_blank"
-                rel="noopener noreferrer"
-                className="group flex items-center gap-3 rounded-xl border border-[var(--border-line)] bg-[var(--surface-1-solid)] px-3.5 py-2.5 transition-colors hover:border-cyan-400/40"
-              >
-                <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-cyan-500/15 text-cyan-400 border border-cyan-400/20">
-                  <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M12 21a9 9 0 100-18 9 9 0 000 18zM3.6 9h16.8M3.6 15h16.8" />
-                  </svg>
-                </span>
-                <span>
-                  <span className="block text-xs text-[var(--text-muted)]">Website</span>
-                  <span className="block text-sm font-semibold group-hover:text-cyan-400 transition-colors">Developer Portfolio</span>
-                </span>
-              </a>
-              <a
-                href="https://x.com/alr80171"
-                target="_blank"
-                rel="noopener noreferrer"
-                className="group flex items-center gap-3 rounded-xl border border-[var(--border-line)] bg-[var(--surface-1-solid)] px-3.5 py-2.5 transition-colors hover:border-violet-400/40"
-              >
-                <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-white/10 text-[var(--text-primary)] border border-[var(--border-line)]">
-                  <svg viewBox="0 0 24 24" fill="currentColor" className="w-4 h-4" aria-hidden="true">
-                    <path d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231zm-1.161 17.52h1.833L7.005 4.15H5.059z" />
-                  </svg>
-                </span>
-                <span>
-                  <span className="block text-xs text-[var(--text-muted)]">X / Twitter</span>
-                  <span className="block text-sm font-semibold group-hover:text-violet-400 transition-colors">@alr80171</span>
-                </span>
-              </a>
-              <a
-                href="https://discordapp.com/users/775330417414635530"
-                target="_blank"
-                rel="noopener noreferrer"
-                className="group flex items-center gap-3 rounded-xl border border-[var(--border-line)] bg-[var(--surface-1-solid)] px-3.5 py-2.5 transition-colors hover:border-violet-400/40"
-              >
-                <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-indigo-500/15 text-indigo-400 border border-indigo-400/20">
-                  <svg viewBox="0 0 24 24" fill="currentColor" className="w-4 h-4" aria-hidden="true">
-                    <path d="M20.317 4.3698a19.7913 19.7913 0 00-4.8851-1.5152.0741.0741 0 00-.0785.0371c-.211.3753-.4447.8648-.6083 1.2495-1.8447-.2762-3.68-.2762-5.4868 0-.1636-.3933-.4058-.8742-.6177-1.2495a.077.077 0 00-.0785-.037 19.7363 19.7363 0 00-4.8852 1.515.0699.0699 0 00-.0321.0277C.5334 9.0458-.319 13.5799.0992 18.0578a.0824.0824 0 00.0312.0561c2.0528 1.5076 4.0413 2.4228 5.9929 3.0294a.0777.0777 0 00.0842-.0276c.4616-.6304.8731-1.2952 1.226-1.9942a.076.076 0 00-.0416-.1057c-.6528-.2476-1.2743-.5495-1.8722-.8923a.077.077 0 01-.0076-.1277c.1258-.0943.2517-.1923.3718-.2914a.0743.0743 0 01.0776-.0105c3.9278 1.7933 8.18 1.7933 12.0614 0a.0739.0739 0 01.0785.0095c.1202.099.246.1981.3728.2924a.077.077 0 01-.0066.1276 12.2986 12.2986 0 01-1.873.8914.0766.0766 0 00-.0407.1067c.3604.698.7719 1.3628 1.225 1.9932a.076.076 0 00.0842.0286c1.961-.6067 3.9495-1.5219 6.0023-3.0294a.077.077 0 00.0313-.0552c.5004-5.177-.8382-9.6739-3.5485-13.6604a.061.061 0 00-.0312-.0286z" />
-                  </svg>
-                </span>
-                <span>
-                  <span className="block text-xs text-[var(--text-muted)]">Discord</span>
-                  <span className="block text-sm font-semibold group-hover:text-indigo-400 transition-colors">Developer Discord</span>
-                </span>
-              </a>
-              <a
-                href="https://t.me/JUBAYIR69"
-                target="_blank"
-                rel="noopener noreferrer"
-                className="group flex items-center gap-3 rounded-xl border border-[var(--border-line)] bg-[var(--surface-1-solid)] px-3.5 py-2.5 transition-colors hover:border-cyan-400/40"
-              >
-                <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-sky-500/15 text-sky-400 border border-sky-400/20">
-                  <svg viewBox="0 0 24 24" fill="currentColor" className="w-4 h-4" aria-hidden="true">
-                    <path d="M21.946 4.337c.1 0 .2.3.192.553-.21 2.21-1.12 7.58-1.585 10.05-.197 1.05-.585 1.4-1.01 1.43-.92.08-1.62-.61-2.51-1.2-1.4-.92-2.19-1.49-3.55-2.39-1.57-1.04-.55-1.61.34-2.54.234-.24 4.27-3.92 4.35-4.25.01-.04.02-.19-.07-.27-.09-.08-.23-.05-.33-.03-.14.03-2.37 1.51-6.69 4.43-.63.43-1.2.64-1.71.63-.56-.01-1.65-.32-2.45-.58-.99-.32-1.77-.49-1.7-1.03.03-.28.42-.57 1.16-.86 4.56-1.99 7.6-3.3 9.13-3.94 4.36-1.81 5.26-2.13 5.85-2.14z" />
-                  </svg>
-                </span>
-                <span>
-                  <span className="block text-xs text-[var(--text-muted)]">Telegram</span>
-                  <span className="block text-sm font-semibold group-hover:text-sky-400 transition-colors">@JUBAYIR69</span>
-                </span>
-              </a>
-            </div>
-          </section>
         </div>
 
         <div className="flex items-center justify-between gap-4 border-t border-[var(--border-line)] bg-[var(--surface-2)] px-6 py-4">
@@ -347,15 +272,15 @@ export function AboutDspacesButton({
     <button
       type="button"
       onClick={onClick}
-      aria-label={compact ? "Guide" : undefined}
+      aria-label={compact ? "Overview" : undefined}
       className={`btn-secondary text-xs sm:text-sm ${
         compact ? "px-2.5 py-2" : "px-3.5 py-2"
       }`}
     >
-      <svg className="w-4 h-4 text-cyan-400 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+      <svg className="w-4 h-4 text-[var(--accent-cyan-text)] shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
         <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
       </svg>
-      {!compact && <span>Guide</span>}
+      {!compact && <span>Overview</span>}
     </button>
   );
 }

@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 
 const DEMO_PARTICIPANTS = [
-  { name: "Jubayir", role: "Host", initials: "JU", gradient: "from-cyan-500 to-blue-600" },
+  { name: "Maya", role: "Host", initials: "MA", gradient: "from-cyan-500 to-blue-600" },
   { name: "Ariana", role: "Design", initials: "AR", gradient: "from-violet-500 to-fuchsia-600" },
   { name: "Tanvir", role: "Core Dev", initials: "TA", gradient: "from-emerald-500 to-teal-600" },
   { name: "Elena", role: "DAO Ops", initials: "EL", gradient: "from-amber-500 to-orange-600" },
@@ -257,8 +257,8 @@ export function FeaturesBentoSection() {
           </div>
           <div className="rounded-xl border border-[var(--border-line)] bg-[var(--surface-2)] p-3.5 flex items-center justify-between gap-3 text-xs">
             <div className="space-y-1 min-w-0">
-              <p className="text-[var(--text-muted)] truncate">“Let’s ship the mainnet stage release next Tuesday”</p>
-              <p className="text-[var(--accent-cyan-text)] font-medium truncate">→ Action: Ship mainnet stage release · Optional BN translate</p>
+              <p className="text-[var(--text-muted)] truncate">“Let’s ship the production stage release next Tuesday”</p>
+              <p className="text-[var(--accent-cyan-text)] font-medium truncate">→ Action: Ship production stage release · Optional BN translate</p>
             </div>
             <span className="rounded-lg bg-cyan-500/15 border border-cyan-500/30 px-2.5 py-1 font-semibold text-[var(--accent-cyan-text)] shrink-0">
               EN · BN
@@ -367,7 +367,7 @@ export function SpacesShowcaseSection({ onScrollToAuth }: { onScrollToAuth: () =
           </div>
           <div className="grid grid-cols-3 gap-3">
             {[
-              { name: "Jubayir", badge: "👑 Host", ring: "border-emerald-400 shadow-[0_0_16px_rgba(52,211,153,0.3)]" },
+              { name: "Maya", badge: "👑 Host", ring: "border-emerald-400 shadow-[0_0_16px_rgba(52,211,153,0.3)]" },
               { name: "Sadia", badge: "🛡️ Co-Host", ring: "border-amber-400/50" },
               { name: "Rafiq", badge: "🎤 Speaker", ring: "border-white/15" },
             ].map((s) => (

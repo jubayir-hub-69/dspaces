@@ -1,15 +1,14 @@
 import { NextResponse } from "next/server";
 import {
-  claimIdentity,
-  findAccountRecord,
-  isIdentityUsed,
-  matchesAccount,
+  findAccountByUid,
   normalizeIdentity,
+  resolveIdentityOwner,
+  slotBoundError,
   takenError,
-  upsertAccountRecord,
+  updateProfile,
   type IdentityType,
 } from "../../../lib/identity-store";
-import { getServerSession, setSessionCookie } from "../../../lib/session";
+import { checkRateLimit, getServerSession, setSessionCookie } from "../../../lib/session";
 
 export const dynamic = "force-dynamic";
 
@@ -18,16 +17,18 @@ function asType(type: string): IdentityType | null {
   return null;
 }
 
+function clientIp(req: Request): string {
+  const forwarded = req.headers.get("x-forwarded-for");
+  if (forwarded) return forwarded.split(",")[0].trim() || "local";
+  return req.headers.get("x-real-ip")?.trim() || "local";
+}
+
 export async function POST(req: Request) {
   try {
     const body = (await req.json()) as {
       action?: string;
       type?: string;
       value?: string;
-      except?: string | null;
-      currentEmail?: string | null;
-      currentWallet?: string | null;
-      primary_auth?: "email" | "wallet";
       name?: string;
       avatar?: string;
     };
@@ -37,92 +38,23 @@ export async function POST(req: Request) {
 
     if (action === "UPDATE_PROFILE") {
       if (!session) {
-        return NextResponse.json({ success: false, error: "Authentication required." }, { status: 401 });
+        return NextResponse.json(
+          { success: false, error: "Authentication required." },
+          { status: 401 }
+        );
       }
-      const account = await upsertAccountRecord({
-        uid: session.uid,
-        email: session.email,
-        wallet: session.wallet,
-        primary_auth: session.primaryAuth,
+
+      const account = await updateProfile(session.uid, {
         name: typeof body.name === "string" ? body.name.trim().slice(0, 64) : undefined,
         avatar: typeof body.avatar === "string" ? body.avatar : undefined,
       });
-      return NextResponse.json({ success: true, account });
-    }
 
-    const type = asType(body.type || "");
-    const value = typeof body.value === "string" ? body.value : "";
-
-    if (!type) {
-      return NextResponse.json({ success: false, error: "Invalid identity type." }, { status: 400 });
-    }
-
-    const normalized = normalizeIdentity(type, value);
-    if (!normalized) {
-      return NextResponse.json({ success: false, error: "Missing identity value." }, { status: 400 });
-    }
-
-    const currentEmail = session?.email ?? body.currentEmail ?? null;
-    const currentWallet = session?.wallet ?? body.currentWallet ?? null;
-    const except = type === "email" ? body.except || currentEmail : body.except || currentWallet;
-
-    if (action === "CHECK") {
-      const target = await findAccountRecord(
-        type === "email" ? { email: normalized } : { wallet: normalized }
-      );
-      const sameAccount = !!(target && matchesAccount(target, currentEmail, currentWallet));
-      const isUsed = !sameAccount && (!!target || (await isIdentityUsed(type, normalized, except)));
-      return NextResponse.json({
-        success: true,
-        isUsed,
-        error: isUsed ? takenError(type) : undefined,
-        account: sameAccount ? target : undefined,
-      });
-    }
-
-    if (action === "GET_ACCOUNT") {
-      const account = await findAccountRecord({
-        uid: session?.uid,
-        email: type === "email" ? normalized : currentEmail,
-        wallet: type === "wallet" ? normalized : currentWallet,
-      });
-      return NextResponse.json({
-        success: true,
-        account: account || null,
-      });
-    }
-
-    if (action === "LINK") {
-      if (!session) {
-        return NextResponse.json({ success: false, error: "Sign in before linking identities." }, { status: 401 });
-      }
-      const target = await findAccountRecord(
-        type === "email" ? { email: normalized } : { wallet: normalized }
-      );
-      const sameAccount = !!(target && matchesAccount(target, currentEmail, currentWallet));
-      if (target && !sameAccount) {
+      if (!account) {
         return NextResponse.json(
-          { success: false, error: takenError(type), isUsed: true },
-          { status: 400 }
+          { success: false, error: "Session expired. Please sign in again." },
+          { status: 401 }
         );
       }
-      if (!sameAccount) {
-        const result = await claimIdentity(type, normalized, except);
-        if (!result.ok) {
-          return NextResponse.json(
-            { success: false, error: result.error || takenError(type), isUsed: true },
-            { status: 400 }
-          );
-        }
-      }
-
-      const account = await upsertAccountRecord({
-        uid: session.uid,
-        email: type === "email" ? normalized : currentEmail,
-        wallet: type === "wallet" ? normalized : currentWallet,
-        primary_auth: body.primary_auth || session.primaryAuth,
-        name: body.name,
-      });
 
       const res = NextResponse.json({ success: true, account });
       setSessionCookie(res, {
@@ -134,21 +66,183 @@ export async function POST(req: Request) {
       return res;
     }
 
-    if (action === "ADD") {
-      const existing = await findAccountRecord({
-        uid: session?.uid,
-        email: type === "email" ? normalized : null,
-        wallet: type === "wallet" ? normalized : null,
+    if (action === "GET_ACCOUNT") {
+      if (!session) {
+        return NextResponse.json(
+          { success: false, error: "Authentication required." },
+          { status: 401 }
+        );
+      }
+      const account = await findAccountByUid(session.uid);
+      return NextResponse.json({
+        success: true,
+        account: account || null,
       });
-      const account =
-        existing ||
-        (await upsertAccountRecord({
-          uid: session?.uid,
-          email: type === "email" ? normalized : null,
-          wallet: type === "wallet" ? normalized : null,
-          primary_auth: type === "email" ? "email" : "wallet",
-        }));
-      return NextResponse.json({ success: true, alreadyUsed: !!existing, account });
+    }
+
+    if (action === "ADD") {
+      return NextResponse.json(
+        {
+          success: false,
+          error: "Direct account creation is disabled. Use Email OTP or Sign-In With Solana.",
+        },
+        { status: 410 }
+      );
+    }
+
+    const type = asType(body.type || "");
+    const value = typeof body.value === "string" ? body.value : "";
+
+    if (!type) {
+      return NextResponse.json({ success: false, error: "Invalid identity type." }, { status: 400 });
+    }
+
+    const normalized = normalizeIdentity(type, value);
+    if (!normalized) {
+      return NextResponse.json(
+        { success: false, error: "Missing identity value." },
+        { status: 400 }
+      );
+    }
+
+    if (action === "CHECK") {
+      const rateKey = session ? `uid_${session.uid}` : `ip_${clientIp(req)}`;
+      const limit = await checkRateLimit(`global_db_check_${rateKey}`, 60, 60);
+      if (!limit.allowed) {
+        return NextResponse.json(
+          {
+            success: false,
+            error: `Too many availability checks. Please wait ${limit.retryAfterSec}s.`,
+          },
+          { status: 429 }
+        );
+      }
+
+      const owner = await resolveIdentityOwner(type, normalized);
+      const ownedBySession = !!(session && owner && owner.uid === session.uid);
+
+      if (owner && !ownedBySession) {
+        return NextResponse.json({
+          success: true,
+          isUsed: true,
+          error: takenError(type),
+        });
+      }
+
+      if (!owner && session) {
+        const sessionAccount = await findAccountByUid(session.uid);
+        if (
+          type === "email" &&
+          sessionAccount?.email &&
+          normalizeIdentity("email", sessionAccount.email) !== normalized
+        ) {
+          return NextResponse.json({
+            success: true,
+            isUsed: true,
+            error: slotBoundError("email"),
+          });
+        }
+        if (
+          type === "wallet" &&
+          sessionAccount?.wallet &&
+          normalizeIdentity("wallet", sessionAccount.wallet) !== normalized
+        ) {
+          return NextResponse.json({
+            success: true,
+            isUsed: true,
+            error: slotBoundError("wallet"),
+          });
+        }
+      }
+
+      return NextResponse.json({
+        success: true,
+        isUsed: false,
+      });
+    }
+
+    if (action === "LINK") {
+      if (!session) {
+        return NextResponse.json(
+          { success: false, error: "Sign in before linking identities." },
+          { status: 401 }
+        );
+      }
+
+      const sessionAccount = await findAccountByUid(session.uid);
+      if (!sessionAccount) {
+        return NextResponse.json(
+          { success: false, error: "Session expired. Please sign in again." },
+          { status: 401 }
+        );
+      }
+
+      const owner = await resolveIdentityOwner(type, normalized);
+      if (owner) {
+        if (owner.uid === sessionAccount.uid) {
+          const res = NextResponse.json({ success: true, account: owner });
+          setSessionCookie(res, {
+            uid: owner.uid,
+            email: owner.email,
+            wallet: owner.wallet,
+            primaryAuth: owner.primary_auth,
+          });
+          return res;
+        }
+        return NextResponse.json(
+          {
+            success: false,
+            error: takenError(type),
+            isUsed: true,
+            code: "IDENTITY_TAKEN",
+          },
+          { status: 409 }
+        );
+      }
+
+      if (
+        type === "wallet" &&
+        sessionAccount.wallet &&
+        normalizeIdentity("wallet", sessionAccount.wallet) !== normalized
+      ) {
+        return NextResponse.json(
+          {
+            success: false,
+            error: slotBoundError("wallet"),
+            isUsed: true,
+            code: "SLOT_ALREADY_BOUND",
+          },
+          { status: 409 }
+        );
+      }
+
+      if (
+        type === "email" &&
+        sessionAccount.email &&
+        normalizeIdentity("email", sessionAccount.email) !== normalized
+      ) {
+        return NextResponse.json(
+          {
+            success: false,
+            error: slotBoundError("email"),
+            isUsed: true,
+            code: "SLOT_ALREADY_BOUND",
+          },
+          { status: 409 }
+        );
+      }
+
+      // Unverified claiming via global-db LINK is strictly forbidden; require cryptographic proof.
+      return NextResponse.json(
+        {
+          success: false,
+          error:
+            type === "wallet"
+              ? "Wallet linking requires a signed SIWS proof."
+              : "Email linking requires verified OTP confirmation.",
+        },
+        { status: 403 }
+      );
     }
 
     return NextResponse.json({ success: false, error: "Unknown action." }, { status: 400 });

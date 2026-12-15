@@ -2,31 +2,46 @@ import crypto from "crypto";
 import nodemailer from "nodemailer";
 import { NextResponse } from "next/server";
 import {
-  findAccountRecord,
-  isIdentityUsed,
-  matchesAccount,
+  findAccountByUid,
   normalizeIdentity,
+  resolveIdentityOwner,
+  slotBoundError,
+  takenError,
 } from "../../../lib/identity-store";
 import { kvSet } from "../../../lib/kv";
 import { checkRateLimit, getAuthSecret, getServerSession } from "../../../lib/session";
 
 export const dynamic = "force-dynamic";
 
-const DUPLICATE_EMAIL_ERROR = "This email is already connected to another account.";
+type OtpPurpose = "login" | "link";
+
+type OtpChallengeRecord = {
+  hash: string;
+  email: string;
+  purpose: OtpPurpose;
+  uid: string | null;
+  attempts: number;
+  createdAt: number;
+};
+
+function otpChallengeKey(email: string): string {
+  return `otp_challenge_${email}`;
+}
 
 export async function POST(req: Request) {
   try {
     const body = (await req.json()) as {
       email?: string;
       purpose?: string;
-      currentEmail?: string | null;
-      currentWallet?: string | null;
     };
     const email = normalizeIdentity("email", body.email || "");
-    const purpose = body.purpose === "link" ? "link" : "login";
+    const purpose: OtpPurpose = body.purpose === "link" ? "link" : "login";
 
     if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-      return NextResponse.json({ success: false, error: "Please enter a valid email address." }, { status: 400 });
+      return NextResponse.json(
+        { success: false, error: "Please enter a valid email address." },
+        { status: 400 }
+      );
     }
 
     // Rate limit OTP sends per email (max 4 per 5 minutes)
@@ -41,19 +56,52 @@ export async function POST(req: Request) {
       );
     }
 
+    let linkUid: string | null = null;
+
     if (purpose === "link") {
       const session = await getServerSession();
-      const currentEmail = session?.email ?? body.currentEmail ?? null;
-      const currentWallet = session?.wallet ?? body.currentWallet ?? null;
-
-      const existing = await findAccountRecord({ email });
-      const sameAccount = !!(existing && matchesAccount(existing, currentEmail, currentWallet));
-      const taken =
-        !sameAccount &&
-        (!!(existing && existing.email) || (await isIdentityUsed("email", email, currentEmail)));
-      if (taken) {
-        return NextResponse.json({ error: DUPLICATE_EMAIL_ERROR, success: false }, { status: 400 });
+      if (!session) {
+        return NextResponse.json(
+          { success: false, error: "Sign in before linking an email address." },
+          { status: 401 }
+        );
       }
+
+      const sessionAccount = await findAccountByUid(session.uid);
+      if (!sessionAccount) {
+        return NextResponse.json(
+          { success: false, error: "Session expired. Please sign in again." },
+          { status: 401 }
+        );
+      }
+
+      if (
+        sessionAccount.email &&
+        normalizeIdentity("email", sessionAccount.email) !== email
+      ) {
+        return NextResponse.json(
+          {
+            success: false,
+            error: slotBoundError("email"),
+            code: "SLOT_ALREADY_BOUND",
+          },
+          { status: 409 }
+        );
+      }
+
+      const existingOwner = await resolveIdentityOwner("email", email);
+      if (existingOwner && existingOwner.uid !== sessionAccount.uid) {
+        return NextResponse.json(
+          {
+            success: false,
+            error: takenError("email"),
+            code: "IDENTITY_TAKEN",
+          },
+          { status: 409 }
+        );
+      }
+
+      linkUid = sessionAccount.uid;
     }
 
     const emailUser = process.env.EMAIL_USER?.trim();
@@ -67,7 +115,10 @@ export async function POST(req: Request) {
 
     const otp = crypto.randomInt(100000, 1000000).toString();
     const secret = getAuthSecret();
-    const hash = crypto.createHmac("sha256", secret).update(`${email}.${otp}`).digest("hex");
+    const hash = crypto
+      .createHmac("sha256", secret)
+      .update(`${email}.${purpose}.${linkUid || ""}.${otp}`)
+      .digest("hex");
 
     const transporter = nodemailer.createTransport({
       service: "gmail",
@@ -80,10 +131,10 @@ export async function POST(req: Request) {
     await transporter.sendMail({
       from: `"dSpaces" <${emailUser}>`,
       to: email,
-      subject: "Your dSpaces Verification Code",
+      subject: purpose === "link" ? "Verify Your dSpaces Email Link" : "Your dSpaces Verification Code",
       html: `
         <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; padding: 28px; text-align: center; background-color: #07080f; color: #f1f5f9; border-radius: 14px; max-width: 440px; margin: 0 auto;">
-          <h2 style="color: #7c5cff; margin: 0 0 8px;">Sign in to dSpaces</h2>
+          <h2 style="color: #7c5cff; margin: 0 0 8px;">${purpose === "link" ? "Link email to dSpaces" : "Sign in to dSpaces"}</h2>
           <p style="font-size: 14px; color: #94a3b8; margin: 0 0 20px;">Enter this 6-digit code to verify your email. It expires in 5 minutes.</p>
           <div style="font-size: 36px; font-weight: 700; letter-spacing: 8px; color: #ffffff; background-color: #151826; border: 1px solid rgba(255,255,255,0.12); padding: 14px 24px; border-radius: 12px; display: inline-block; font-family: monospace;">${otp}</div>
           <p style="font-size: 12px; color: #64748b; margin: 20px 0 0;">If you didn't request this code, you can safely ignore this email.</p>
@@ -91,8 +142,15 @@ export async function POST(req: Request) {
       `,
     });
 
-    // Reset attempt counter for this email
-    await kvSet(`otp_attempts_${email}`, 0, 300);
+    const challenge: OtpChallengeRecord = {
+      hash,
+      email,
+      purpose,
+      uid: linkUid,
+      attempts: 0,
+      createdAt: Date.now(),
+    };
+    await kvSet(otpChallengeKey(email), challenge, 300);
 
     const res = NextResponse.json({ success: true, message: "Verification code sent." });
     const cookieOpts = {
@@ -104,11 +162,17 @@ export async function POST(req: Request) {
     };
     res.cookies.set("otp_hash", hash, cookieOpts);
     res.cookies.set("otp_email", email, cookieOpts);
+    res.cookies.set("otp_purpose", purpose, cookieOpts);
     return res;
   } catch (error: unknown) {
     const message = error instanceof Error ? error.message : "Failed to send email";
     return NextResponse.json(
-      { success: false, error: message.includes("NEXTAUTH_SECRET") ? message : "Failed to send verification email." },
+      {
+        success: false,
+        error: message.includes("NEXTAUTH_SECRET")
+          ? message
+          : "Failed to send verification email.",
+      },
       { status: 500 }
     );
   }

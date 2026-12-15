@@ -109,7 +109,7 @@ export const DOCS_PAGES: DocsPageData[] = [
         heading: "What is dSpaces?",
         paragraphs: [
           "dSpaces is a full-stack decentralized video conferencing and audio/video stage platform. Unlike legacy meeting apps tied to centralized corporate relays, dSpaces routes live media across distributed WebRTC SFU edge nodes with ranked multi-node failover.",
-          "Participants sign in with a gasless Solana Mainnet wallet signature (SIWS) or a passwordless 6-digit Email OTP, preview audio and camera levels in a dedicated studio lobby, and collaborate with persistent chat, live reactions, and an integrated AI Co-pilot.",
+          "Participants sign in with a gasless Solana wallet signature (SIWS) or a passwordless 6-digit Email OTP, preview audio and camera levels in a dedicated studio lobby, and collaborate with persistent chat, live reactions, and an integrated AI Co-pilot.",
         ],
         bullets: [
           {
@@ -165,7 +165,7 @@ export const DOCS_PAGES: DocsPageData[] = [
             body: "Enter your email address to receive a 6-digit verification code valid for 5 minutes (protected by constant-time verification and brute-force limits).",
           },
           {
-            title: "Solana Mainnet Wallet (Full Access)",
+            title: "Solana Wallet (Full Access)",
             body: "Connect Phantom, Solflare, or Backpack and approve the off-chain Ed25519 signature message. Zero gas fees and no on-chain transaction.",
           },
           {
@@ -445,7 +445,7 @@ export const DOCS_PAGES: DocsPageData[] = [
     eyebrow: "Authentication & Security",
     title: "Identity & Dual Authentication",
     description:
-      "Seamless Web3 and Web2 sign-in powered by Solana Mainnet SIWS and passwordless Email OTP, unified under signed HttpOnly sessions.",
+      "Seamless Web3 and Web2 sign-in powered by Solana SIWS and passwordless Email OTP, unified under signed HttpOnly sessions.",
     heroImage: {
       src: "/images/docs-security-auth.jpg",
       alt: "Tech lead authenticating securely on a laptop in a minimalist studio",
@@ -464,7 +464,7 @@ export const DOCS_PAGES: DocsPageData[] = [
         id: "identity-linking",
         heading: "Unified Account Linking",
         paragraphs: [
-          "Accounts are indexed cleanly by stable per-user keys (account_<uid>, idx_email_<sha256>, idx_wallet_<address>). If you originally signed in with Email OTP, you can link your Phantom, Solflare, or Backpack wallet inside Settings — and vice versa — while enforcing global uniqueness across accounts.",
+          "Accounts are indexed cleanly by stable per-user keys (account_<uid>, idx_email_<sha256>, idx_wallet_<address>). If you originally signed in with Email OTP, you can link your Phantom, Solflare, or Backpack wallet inside Settings — and vice versa — enforcing strict bidirectional uniqueness so no bound email or wallet can create a duplicate account or bind to another profile.",
         ],
         callout: {
           tone: "security",
@@ -576,7 +576,7 @@ export const DOCS_PAGES: DocsPageData[] = [
 │   ├── PreJoinLobby.tsx          # Camera preview, 12-bar mic meter & device pickers
 │   ├── RoomVideoConference.tsx   # Standard video grid/focus layout + persistent chat
 │   ├── ImportantMeetingStage.tsx # Spaces Stage vs Audience layout + moderation menu
-│   └── WalletProvider.tsx        # Solana Mainnet Wallet Adapter + strict SIWS gate
+│   └── WalletProvider.tsx        # Solana Wallet Adapter + strict SIWS gate
 ├── lib/
 │   ├── media-coordinator         # Real-time SFU tokens, moderation, STT & roomAuthToken
 │   ├── live-stt-client           # Browser 16kHz PCM16 downsampler & streaming STT client

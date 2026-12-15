@@ -9,7 +9,7 @@
 </p>
 
 <p>
-  Peer-routed real-time collaboration with ranked multi-node SFU failover, gasless Solana Mainnet SIWS &amp; Email OTP authentication, live 100+ language streaming transcription, and OpenRouter AI meeting intelligence.
+  Peer-routed real-time collaboration with ranked multi-node SFU failover, gasless Solana SIWS &amp; Email OTP authentication, live 100+ language streaming transcription, and OpenRouter AI meeting intelligence.
 </p>
 
 <p>
@@ -18,9 +18,6 @@
   </a>
   <a href="https://dspaces.vercel.app/docs">
     <img src="https://img.shields.io/badge/Interactive_Docs-%2Fdocs-0E7490?style=for-the-badge&logo=readthedocs&logoColor=white" alt="Interactive Docs" />
-  </a>
-  <a href="https://dspaces.vercel.app/api/health">
-    <img src="https://img.shields.io/badge/System_Health-Live_JSON-10B981?style=for-the-badge&logo=statuspage&logoColor=white" alt="Health Endpoint" />
   </a>
 </p>
 
@@ -88,7 +85,7 @@
       <br /><br />
       <strong>Zero-Trust Dual Identity</strong>
       <br />
-      <sub>Authenticate via gasless <strong>Solana Mainnet SIWS</strong> (Phantom, Solflare, Backpack) or <strong>6-digit Email OTP</strong>. Both issue HMAC-signed <code>HttpOnly</code> sessions and link seamlessly into one profile.</sub>
+      <sub>Authenticate via gasless <strong>Solana SIWS</strong> (Phantom, Solflare, Backpack) or <strong>6-digit Email OTP</strong>. Both issue HMAC-signed <code>HttpOnly</code> sessions and link bidirectionally with strict uniqueness into one profile.</sub>
       <br /><br />
       <a href="https://dspaces.vercel.app/docs/authentication">Explore Security Docs →</a>
     </td>
@@ -241,7 +238,7 @@ flowchart LR
 | **Styling & Design System** | Tailwind CSS 3, Semantic CSS Tokens, Native `<dialog>` | Responsive Dark & Light themes, motion-reduced animations, accessible `⌘K` search |
 | **Real-Time Media & STT** | Decentralized WebRTC SFU SDK & WebAudio PCM16 | Low-latency multi-node WebRTC routing, proactive token extension, live STT |
 | **AI Intelligence** | OpenRouter API (`google/gemini-3.5-flash-lite` + 3 fallbacks) | Structured summaries, Ask AI Q&A, native-script restoration, optional Bengali translation |
-| **Identity & Wallets** | Solana Mainnet Wallet Adapter (Phantom, Solflare, Backpack), Nodemailer | Dual passwordless onboarding with unified cross-device identity linking |
+| **Identity & Wallets** | Solana Wallet Adapter (Phantom, Solflare, Backpack), Nodemailer | Dual passwordless onboarding with strict bidirectional identity linking |
 | **Durable Storage** | Upstash Redis REST / Private Vercel Blob / Local FS | Zero-config serverless persistence with automatic backend detection |
 
 ---
@@ -304,7 +301,7 @@ flowchart LR
 ### 1. Clone & Install
 
 ```bash
-git clone https://github.com/jubayir-hub-69/dspaces.git
+git clone <your-repo-url> dspaces
 cd dspaces
 npm install
 ```
@@ -408,7 +405,7 @@ dspaces/
 │   ├── PreJoinLobby.tsx            # Studio camera preview, 12-bar mic meter & device selectors
 │   ├── RoomVideoConference.tsx     # Adaptive HD grid/focus stage + persistent room chat
 │   ├── ImportantMeetingStage.tsx   # Moderated Spaces speaker stage, audience & role controls
-│   └── WalletProvider.tsx          # Solana Mainnet Wallet Adapter + strict SIWS gate
+│   └── WalletProvider.tsx          # Solana Wallet Adapter + strict SIWS gate
 ├── lib/
 │   ├── docs-content.ts             # Structured 4-sector / 11-page documentation catalog
 │   ├── openrouter.ts               # OpenRouter client with 4-tier automatic model fallback

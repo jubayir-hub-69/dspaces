@@ -27,10 +27,11 @@ Browser (Next.js App Router + WebRTC Client + WebAudio PCM16)
 
 ## 1. Identity & Session Layer
 
-1. **Solana Mainnet SIWS (`GET /api/siws` & `POST /api/siws`)**
+1. **Solana SIWS (`GET /api/siws` & `POST /api/siws`)**
    - Server issues a 5-minute single-use cryptographic challenge nonce (`GET /api/siws`).
    - Wallet signs an off-chain UTF-8 SIWS message (zero gas, no on-chain transaction).
    - Server consumes the nonce (preventing replay), verifies the Ed25519 signature via Node's `crypto.verify`, and binds the wallet identity to a signed `HttpOnly` `dspaces_session` cookie (`POST /api/siws`).
+   - Enforces strict bidirectional Wallet ↔ Email uniqueness across `idx_wallet_*` and `idx_email_*` indexes so linked credentials resolve to one canonical `uid` and can never spawn duplicate accounts or bind to another profile.
 2. **Passwordless Email OTP (`POST /api/send-otp` & `POST /api/verify-otp`)**
    - Sends a 6-digit OTP via Nodemailer SMTP and stores only its HMAC-SHA256 hash in `HttpOnly` cookies.
    - Enforces rate limits and max 5 verification attempts using constant-time digest comparisons (`crypto.timingSafeEqual`).
@@ -42,10 +43,11 @@ Browser (Next.js App Router + WebRTC Client + WebAudio PCM16)
 
 ## 2. Real-Time Media & Spaces State Machine
 
-- **Standard Video Rooms:** All participants receive `canPublish: true` and `canSubscribe: true` upon entering.
+- **Standard Video Rooms:** Guest Mode and signed-in participants receive `canPublish: true` and `canSubscribe: true` upon entering.
 - **Moderated Spaces Mode (`mode=important`):**
+  - Strictly login-protected (Email OTP or Solana Wallet required; unauthenticated guests receive HTTP `401`).
   - The authenticated host joins as `host` with publishing and moderation privileges.
-  - Guests enter as `listener` (`canPublish: false`).
+  - Other signed-in participants enter as `listener` (`canPublish: false`).
   - Listeners click **Raise Hand** (`POST /api/room-signals`), notifying the host & co-hosts in real time.
   - Host or Co-Host promotes listeners to `speaker` or `cohost` (`POST /api/update-participant`), dynamically updating SFU publish permissions and syncing participant metadata in real time.
 

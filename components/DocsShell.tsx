@@ -286,7 +286,7 @@ export function DocsShell({ page }: { page: DocsPageData }) {
   };
 
   return (
-    <div className="min-h-screen relative text-[var(--text-primary)] bg-[var(--bg-base)]">
+    <div className="min-h-screen relative overflow-x-clip text-[var(--text-primary)] bg-[var(--bg-base)]">
       {/* Subtle atmospheric background matching dSpaces brand */}
       <div className="bg-aurora bg-aurora-static bg-aurora-subtle" />
 
@@ -294,9 +294,9 @@ export function DocsShell({ page }: { page: DocsPageData }) {
       {/* STICKY DOCS TOPBAR                                                */}
       {/* ================================================================= */}
       <header className="sticky top-0 z-40 h-16 border-b border-[var(--border-line)] bg-white/95 dark:bg-[#0e1019]/85 backdrop-blur-2xl">
-        <div className="max-w-[90rem] mx-auto h-full px-4 sm:px-6 flex items-center justify-between gap-3">
+        <div className="max-w-[90rem] mx-auto h-full px-3 sm:px-6 flex items-center justify-between gap-2 sm:gap-3">
           {/* Left: Mobile drawer button + Brand */}
-          <div className="flex items-center gap-2.5 min-w-0">
+          <div className="flex items-center gap-2 sm:gap-2.5 min-w-0 overflow-hidden">
             <button
               type="button"
               onClick={() => setMobileNavOpen((v) => !v)}
@@ -313,22 +313,22 @@ export function DocsShell({ page }: { page: DocsPageData }) {
               </svg>
             </button>
 
-            <Link href="/" className="flex items-center gap-2.5 group shrink-0">
+            <Link href="/" className="flex items-center gap-2 group shrink-0">
               <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-brand-gradient text-white font-display font-bold text-sm shadow-md shadow-[#7c5cff]/25">
                 d
               </span>
-              <span className="font-display text-lg font-bold tracking-tight bg-brand-gradient bg-clip-text text-transparent">
+              <span className="font-display text-base sm:text-lg font-bold tracking-tight bg-brand-gradient bg-clip-text text-transparent">
                 dSpaces
               </span>
             </Link>
 
-            <span className="text-[var(--border-strong)] select-none" aria-hidden="true">
+            <span className="hidden sm:inline text-[var(--border-strong)] select-none" aria-hidden="true">
               /
             </span>
 
             <Link
               href="/docs"
-              className="rounded-lg border border-cyan-500/30 bg-cyan-500/10 px-2.5 py-0.5 text-xs font-bold tracking-wide text-[var(--accent-cyan-text)] hover:bg-cyan-500/15 transition-colors"
+              className="hidden sm:inline-flex items-center rounded-lg border border-cyan-500/30 bg-cyan-500/10 px-2.5 py-0.5 text-xs font-bold tracking-wide text-[var(--accent-cyan-text)] hover:bg-cyan-500/15 transition-colors shrink-0"
             >
               Docs
             </Link>
@@ -354,7 +354,7 @@ export function DocsShell({ page }: { page: DocsPageData }) {
           </button>
 
           {/* Right: Mobile search + Motion toggle + Theme toggle + Launch App */}
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
             <button
               type="button"
               onClick={openSearch}
@@ -394,8 +394,9 @@ export function DocsShell({ page }: { page: DocsPageData }) {
               )}
             </button>
 
-            <Link href="/" className="btn-primary h-9 px-3.5 text-xs">
-              <span>Launch App</span>
+            <Link href="/" className="btn-primary h-9 px-2.5 sm:px-3.5 text-xs">
+              <span className="hidden sm:inline">Launch App</span>
+              <span className="sm:hidden">App</span>
               <span aria-hidden="true">→</span>
             </Link>
           </div>
@@ -490,25 +491,6 @@ export function DocsShell({ page }: { page: DocsPageData }) {
               </div>
             ))}
           </nav>
-
-          {/* Compact Status Card at Sidebar Bottom */}
-          <div className="mt-8 rounded-2xl border border-[var(--border-line)] bg-[var(--surface-1)] p-3.5 space-y-2">
-            <div className="flex items-center gap-2 text-xs font-semibold">
-              <span className="h-2 w-2 rounded-full bg-emerald-400 shadow-[0_0_8px_#34d399]" />
-              <span>dSpaces Platform Docs</span>
-            </div>
-            <p className="text-[11px] leading-relaxed text-[var(--text-muted)]">
-              Inspect live node readiness, storage health, and AI model status at any time.
-            </p>
-            <a
-              href="/api/health"
-              target="_blank"
-              rel="noreferrer"
-              className="inline-flex items-center gap-1 text-[11px] font-mono font-semibold text-[var(--accent-cyan-text)] hover:underline"
-            >
-              GET /api/health →
-            </a>
-          </div>
         </aside>
 
         {/* CENTER ARTICLE */}
@@ -553,7 +535,7 @@ export function DocsShell({ page }: { page: DocsPageData }) {
                     aria-hidden="true"
                   />
                 </div>
-                <figcaption className="flex items-center justify-between gap-3 border-t border-[var(--border-line)] bg-[var(--surface-2)] px-4 py-2.5 text-xs text-[var(--text-muted)]">
+                <figcaption className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border-line)] bg-[var(--surface-2)] px-4 py-2.5 text-xs text-[var(--text-muted)]">
                   <span>{page.heroImage.caption}</span>
                   <span className="shrink-0 font-mono text-[10px] uppercase tracking-wider text-[var(--accent-cyan-text)]">
                     dSpaces Editorial
@@ -661,7 +643,7 @@ export function DocsShell({ page }: { page: DocsPageData }) {
                       <p
                         className={`text-xs font-bold uppercase tracking-wider ${
                           section.callout.tone === "security"
-                            ? "text-emerald-500 dark:text-emerald-300"
+                            ? "text-emerald-700 dark:text-emerald-300"
                             : section.callout.tone === "tip"
                               ? "text-[var(--accent-violet-text)]"
                               : "text-[var(--accent-cyan-text)]"

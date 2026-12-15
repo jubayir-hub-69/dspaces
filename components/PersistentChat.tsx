@@ -17,7 +17,7 @@ function messageKey(identity: string, message: string, timestamp: number) {
 export function usePersistentChat(roomId: string, roomAuthToken: string): IUseChat {
   const chat = useChat();
   const room = useRoomContext();
-  const restoredRef = useRef(false);
+  const restoredRoomRef = useRef<string>("");
   const seenRef = useRef(new Set<string>());
 
   const persist = useCallback(
@@ -43,7 +43,9 @@ export function usePersistentChat(roomId: string, roomAuthToken: string): IUseCh
   );
 
   useEffect(() => {
-    if (!roomId || !roomAuthToken || restoredRef.current || !chat.addLocalMessage) return;
+    if (!roomId || !roomAuthToken || restoredRoomRef.current === roomId || !chat.addLocalMessage) {
+      return;
+    }
     let cancelled = false;
     (async () => {
       try {
@@ -52,13 +54,12 @@ export function usePersistentChat(roomId: string, roomAuthToken: string): IUseCh
           cache: "no-store",
         });
         const data = (await res.json()) as { messages?: RoomChatMessage[] };
-        if (cancelled || !Array.isArray(data.messages)) {
-          restoredRef.current = true;
-          return;
-        }
-        restoredRef.current = true;
+        if (cancelled) return;
+        restoredRoomRef.current = roomId;
+        if (!Array.isArray(data.messages)) return;
         for (const msg of data.messages) {
           const key = messageKey(msg.identity, msg.message, msg.timestamp);
+          if (seenRef.current.has(key)) continue;
           seenRef.current.add(key);
           const from = {
             identity: msg.identity,
@@ -68,7 +69,7 @@ export function usePersistentChat(roomId: string, roomAuthToken: string): IUseCh
           chat.addLocalMessage?.(msg.message, from, CHAT_TOPIC, msg.timestamp, "text");
         }
       } catch {
-        restoredRef.current = true;
+        if (!cancelled) restoredRoomRef.current = roomId;
       }
     })();
     return () => {
@@ -78,13 +79,15 @@ export function usePersistentChat(roomId: string, roomAuthToken: string): IUseCh
 
   const send = useCallback(
     async (message: string) => {
-      await chat.send?.(message);
+      const trimmed = message.trim();
+      if (!trimmed) return;
+      await chat.send?.(trimmed);
       const identity = room?.localParticipant?.identity || "";
       const name = room?.localParticipant?.name || identity;
       await persist({
         identity,
         name,
-        message,
+        message: trimmed,
         timestamp: Date.now(),
       });
     },

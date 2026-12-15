@@ -20,70 +20,124 @@ export function ParticipantAvatarSync({ fallbackAvatars }: { fallbackAvatars: Re
   const participants = useParticipants();
 
   useEffect(() => {
-    const tiles = document.querySelectorAll(".lk-participant-tile");
-    tiles.forEach((tile) => {
-      const nameEl = tile.querySelector(".lk-participant-name");
-      const placeholder = tile.querySelector(".lk-participant-placeholder");
-      if (!nameEl || !placeholder) return;
+    let rafId: number | null = null;
+    let isSyncing = false;
 
-      const tileName = (nameEl.textContent || "").replace(" (Host)", "").replace(" (You)", "").trim();
-      const participant = participants.find((p) => {
-        const label = (p.name || p.identity || "").replace(" (Host)", "").replace(" (You)", "").trim();
-        return label === tileName || p.identity === tileName;
-      });
+    const syncAvatars = () => {
+      if (isSyncing) return;
+      isSyncing = true;
+      try {
+        const tiles = document.querySelectorAll(".lk-participant-tile");
+        tiles.forEach((tile) => {
+          const nameEl = tile.querySelector(".lk-participant-name");
+          const placeholder = tile.querySelector(".lk-participant-placeholder");
+          if (!nameEl || !placeholder) return;
 
-      const meta = parseParticipantMeta(participant?.metadata);
-      const mapped =
-        meta.avatar ||
-        (participant?.identity ? fallbackAvatars[participant.identity] : "") ||
-        fallbackAvatars[tileName] ||
-        "";
+          const tileName = (nameEl.textContent || "")
+            .replace(" (Host)", "")
+            .replace(" (You)", "")
+            .trim();
+          const participant = participants.find((p) => {
+            const label = (p.name || p.identity || "")
+              .replace(" (Host)", "")
+              .replace(" (You)", "")
+              .trim();
+            return label === tileName || p.identity === tileName;
+          });
 
-      const safeImg = isImageAvatar(mapped) ? mapped : "";
-      const avatarKey = safeImg ? `img:${safeImg.slice(0, 64)}` : `initial:${initialFromAccount(tileName)}`;
+          const meta = parseParticipantMeta(participant?.metadata);
+          const mapped =
+            meta.avatar ||
+            (participant?.identity ? fallbackAvatars[participant.identity] : "") ||
+            fallbackAvatars[tileName] ||
+            "";
 
-      if (placeholder.getAttribute("data-avatar") === avatarKey && placeholder.querySelector(".custom-avatar")) {
-        return;
+          const safeImg = isImageAvatar(mapped) ? mapped : "";
+          const avatarKey = safeImg
+            ? `img:${safeImg.slice(0, 64)}`
+            : `initial:${initialFromAccount(tileName)}`;
+
+          if (
+            placeholder.getAttribute("data-avatar") === avatarKey &&
+            placeholder.querySelector(".custom-avatar")
+          ) {
+            return;
+          }
+
+          placeholder.setAttribute("data-avatar", avatarKey);
+          placeholder.replaceChildren();
+
+          if (safeImg) {
+            const img = document.createElement("img");
+            img.src = safeImg;
+            img.alt = "";
+            img.className = "custom-avatar";
+            Object.assign(img.style, {
+              width: "108px",
+              height: "108px",
+              borderRadius: "9999px",
+              objectFit: "cover",
+              border: "2px solid rgba(34, 211, 238, 0.55)",
+              boxShadow: "0 12px 28px rgba(0, 0, 0, 0.35)",
+            });
+            placeholder.appendChild(img);
+          } else {
+            const badge = document.createElement("div");
+            badge.className = "custom-avatar";
+            badge.textContent = initialFromAccount(tileName);
+            Object.assign(badge.style, {
+              width: "108px",
+              height: "108px",
+              borderRadius: "9999px",
+              background: "linear-gradient(135deg, #7c5cff, #22d3ee)",
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "center",
+              fontSize: "44px",
+              fontWeight: "700",
+              color: "#ffffff",
+              border: "2px solid rgba(255,255,255,0.22)",
+              boxShadow: "0 12px 32px rgba(124,92,255,0.32)",
+            });
+            placeholder.appendChild(badge);
+          }
+        });
+      } finally {
+        isSyncing = false;
       }
+    };
 
-      placeholder.setAttribute("data-avatar", avatarKey);
-      placeholder.replaceChildren();
+    const scheduleSync = () => {
+      if (isSyncing || rafId !== null) return;
+      rafId = window.requestAnimationFrame(() => {
+        rafId = null;
+        syncAvatars();
+      });
+    };
 
-      if (safeImg) {
-        const img = document.createElement("img");
-        img.src = safeImg;
-        img.alt = "";
-        img.className = "custom-avatar";
-        Object.assign(img.style, {
-          width: "108px",
-          height: "108px",
-          borderRadius: "9999px",
-          objectFit: "cover",
-          border: "2px solid rgba(34, 211, 238, 0.55)",
-          boxShadow: "0 12px 28px rgba(0, 0, 0, 0.35)",
-        });
-        placeholder.appendChild(img);
-      } else {
-        const badge = document.createElement("div");
-        badge.className = "custom-avatar";
-        badge.textContent = initialFromAccount(tileName);
-        Object.assign(badge.style, {
-          width: "108px",
-          height: "108px",
-          borderRadius: "9999px",
-          background: "linear-gradient(135deg, #7c5cff, #22d3ee)",
-          display: "flex",
-          alignItems: "center",
-          justifyContent: "center",
-          fontSize: "44px",
-          fontWeight: "700",
-          color: "#ffffff",
-          border: "2px solid rgba(255,255,255,0.22)",
-          boxShadow: "0 12px 32px rgba(124,92,255,0.32)",
-        });
-        placeholder.appendChild(badge);
+    syncAvatars();
+
+    const root =
+      document.querySelector(".lk-video-conference") ||
+      document.querySelector(".room-stage") ||
+      document.body;
+    const observer = new MutationObserver((mutations) => {
+      if (isSyncing) return;
+      for (const m of mutations) {
+        if (m.type === "childList" && m.addedNodes.length > 0) {
+          const targetEl = m.target as HTMLElement | null;
+          if (targetEl?.classList?.contains("lk-participant-placeholder")) continue;
+          scheduleSync();
+          return;
+        }
       }
     });
+    observer.observe(root, { childList: true, subtree: true });
+
+    return () => {
+      observer.disconnect();
+      if (rafId !== null) window.cancelAnimationFrame(rafId);
+    };
   }, [participants, fallbackAvatars]);
 
   return null;

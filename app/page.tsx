@@ -10,7 +10,6 @@ import "@solana/wallet-adapter-react-ui/styles.css";
 import { AppShell, extractRoomFromInput } from "../components/AppShell";
 import { handleSpotlightMove } from "../components/LandingSections";
 import { SignalMesh } from "../components/SignalMesh";
-import { SolanaNetworkBadge } from "../components/SolanaNetworkBadge";
 import { useTheme } from "../components/ThemeProvider";
 import { useToast } from "../components/ToastProvider";
 import {
@@ -71,7 +70,7 @@ export default function Home() {
   const router = useRouter();
   const { connected, publicKey, disconnect } = useWallet();
   const { authenticated, authenticating, verifiedAccount } = useSiwsAuth();
-  const { isDark, toggleScheme, motionPaused, setMotionPaused } = useTheme();
+  const { isDark, toggleScheme, motionPaused } = useTheme();
   const { toast } = useToast();
   const liveWalletRef = useRef(false);
   const authCardRef = useRef<HTMLDivElement>(null);
@@ -228,7 +227,7 @@ export default function Home() {
         setHealth({
           checked: true,
           ok: data.ok === true,
-          mediaReady: data.media?.configured === true || data.dtelecom?.configured === true,
+          mediaReady: data.media?.configured === true,
           storageBackend: data.storage?.provider || "unknown",
           storageHealthy: data.storage?.healthy === true,
           aiConfigured: data.ai?.configured === true,
@@ -610,7 +609,7 @@ export default function Home() {
                         setEditingName(false);
                         toast("Display name updated!", "success");
                       }}
-                      className="inline-flex items-center gap-2"
+                      className="inline-flex flex-wrap items-center gap-2"
                     >
                       <label htmlFor="inline-display-name" className="visually-hidden">
                         Display name
@@ -621,7 +620,7 @@ export default function Home() {
                         autoComplete="name"
                         value={userName}
                         onChange={(e) => setUserName(e.target.value)}
-                        className="h-9 w-44 rounded-xl border border-cyan-500/50 bg-[var(--surface-2)] px-3 text-sm font-semibold outline-none"
+                        className="h-9 w-40 sm:w-44 rounded-xl border border-cyan-500/50 bg-[var(--surface-2)] px-3 text-sm font-semibold outline-none"
                         autoFocus
                       />
                       <button type="submit" className="btn-primary h-9 px-3 text-xs">
@@ -651,7 +650,7 @@ export default function Home() {
                     !health.checked
                       ? "border-[var(--border-line)] bg-[var(--surface-1)] text-[var(--text-muted)]"
                       : health.ok
-                        ? "border-emerald-500/35 bg-emerald-500/10 text-emerald-500 dark:text-emerald-300"
+                        ? "border-emerald-500/35 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
                         : "border-amber-500/35 bg-amber-500/10 text-[var(--accent-amber-text)]"
                   }`}
                 >
@@ -757,7 +756,7 @@ export default function Home() {
                     Join an existing room
                   </label>
                   {parsedJoinRoom && (
-                    <span className="inline-flex items-center gap-1.5 text-xs font-mono font-semibold text-emerald-500 dark:text-emerald-400">
+                    <span className="inline-flex items-center gap-1.5 text-xs font-mono font-semibold text-emerald-700 dark:text-emerald-400">
                       <span>✓ {parsedJoinRoom.id}</span>
                       {(parsedJoinRoom.mode === "important" || joinMode === "important") && (
                         <span className="rounded bg-amber-500/15 px-1.5 py-0.5 text-[var(--accent-amber-text)] font-sans">
@@ -807,7 +806,7 @@ export default function Home() {
                   <div>
                     <h3 className="font-display text-lg font-bold">Recent Meetings</h3>
                     <p className="text-xs text-[var(--text-muted)]">
-                      Rejoin a previous room or open its bilingual AI recap.
+                      Rejoin a previous room or open its AI recap.
                     </p>
                   </div>
                   {history.length > 0 && (
@@ -868,7 +867,7 @@ export default function Home() {
                             </p>
                           </div>
 
-                          <div className="flex items-center gap-2 shrink-0">
+                          <div className="flex flex-wrap items-center gap-2 shrink-0">
                             {hasReport ? (
                               <Link
                                 href={`/meetings/${encodeURIComponent(m.historyId)}`}
@@ -910,20 +909,20 @@ export default function Home() {
                 </div>
 
                 <div className="grid grid-cols-3 gap-2">
-                  <div className="rounded-xl border border-[var(--border-line)] bg-[var(--surface-2)] p-3 text-center">
-                    <p className="font-display text-lg sm:text-xl font-bold whitespace-nowrap">
+                  <div className="rounded-xl border border-[var(--border-line)] bg-[var(--surface-2)] p-2.5 sm:p-3 text-center">
+                    <p className="font-display text-base sm:text-xl font-bold tabular-nums whitespace-nowrap">
                       {stats.totalCalls}
                     </p>
                     <p className="text-[11px] text-[var(--text-muted)] mt-0.5">Calls</p>
                   </div>
-                  <div className="rounded-xl border border-[var(--border-line)] bg-[var(--surface-2)] p-3 text-center">
-                    <p className="font-display text-lg sm:text-xl font-bold whitespace-nowrap">
+                  <div className="rounded-xl border border-[var(--border-line)] bg-[var(--surface-2)] p-2.5 sm:p-3 text-center">
+                    <p className="font-display text-base sm:text-xl font-bold tabular-nums whitespace-nowrap">
                       {stats.talkTime}
                     </p>
                     <p className="text-[11px] text-[var(--text-muted)] mt-0.5">Time</p>
                   </div>
-                  <div className="rounded-xl border border-[var(--border-line)] bg-[var(--surface-2)] p-3 text-center">
-                    <p className="font-display text-lg sm:text-xl font-bold text-[var(--accent-cyan-text)] whitespace-nowrap">
+                  <div className="rounded-xl border border-[var(--border-line)] bg-[var(--surface-2)] p-2.5 sm:p-3 text-center">
+                    <p className="font-display text-base sm:text-xl font-bold tabular-nums text-[var(--accent-cyan-text)] whitespace-nowrap">
                       {stats.aiReports}
                     </p>
                     <p className="text-[11px] text-[var(--text-muted)] mt-0.5">AI Notes</p>
@@ -933,7 +932,7 @@ export default function Home() {
                 <div className="rounded-xl border border-[var(--border-line)] bg-[var(--surface-2)] p-3.5 space-y-2.5 text-xs">
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-[var(--text-muted)]">Media SFU</span>
-                    <span className={`font-semibold ${health.mediaReady ? "text-emerald-500 dark:text-emerald-400" : "text-[var(--text-muted)]"}`}>
+                    <span className={`font-semibold ${health.mediaReady ? "text-emerald-700 dark:text-emerald-400" : "text-[var(--text-muted)]"}`}>
                       {!health.checked ? "Checking…" : health.mediaReady ? "dSpaces SFU Ready" : "Not configured"}
                     </span>
                   </div>
@@ -945,7 +944,13 @@ export default function Home() {
                   </div>
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-[var(--text-muted)]">Identity</span>
-                    <SolanaNetworkBadge compact />
+                    <span className="font-semibold text-emerald-700 dark:text-emerald-400">
+                      {myAcc.wallet && myAcc.email
+                        ? "Wallet + Email"
+                        : myAcc.wallet
+                          ? "Solana SIWS"
+                          : "Email OTP"}
+                    </span>
                   </div>
                 </div>
               </aside>
@@ -1013,7 +1018,7 @@ export default function Home() {
 
       {/* Focused Single-Screen Entry */}
       <main className="relative z-10 flex-1 flex items-center">
-        <section className="w-full max-w-6xl mx-auto px-4 sm:px-6 py-8 sm:py-12 lg:py-16">
+        <section className="w-full max-w-6xl mx-auto px-4 sm:px-6 py-7 sm:py-10 lg:py-12">
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-center">
             {/* Editorial Visual Column (Left on Laptop, Below Entry Card on Mobile) */}
             <div className="lg:col-span-6 order-2 lg:order-1 space-y-5">
@@ -1081,7 +1086,7 @@ export default function Home() {
                   <span />
                 </div>
 
-                <div className="relative z-10 dspaces-surface rounded-2xl p-5 sm:p-6 shadow-[0_24px_70px_-15px_rgba(0,0,0,0.45)] space-y-5">
+                <div className="relative z-10 dspaces-surface dspaces-card-sheen rounded-2xl p-5 sm:p-6 shadow-[0_24px_70px_-15px_rgba(0,0,0,0.45)] space-y-5">
                   {/* Incoming Room Invite Banner */}
                   {roomId && (
                     <div
@@ -1118,7 +1123,7 @@ export default function Home() {
                       role="tab"
                       aria-selected={authTab === "email"}
                       onClick={() => setAuthTab("email")}
-                      className={`flex items-center justify-center gap-1.5 rounded-lg min-h-[42px] px-2 text-xs sm:text-sm font-semibold whitespace-nowrap transition-all ${
+                      className={`min-w-0 flex items-center justify-center gap-1.5 rounded-lg min-h-[42px] px-2 text-xs sm:text-sm font-semibold whitespace-nowrap transition-all ${
                         authTab === "email"
                           ? "bg-[#7c5cff] text-white shadow-md shadow-[#7c5cff]/30"
                           : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
@@ -1135,7 +1140,7 @@ export default function Home() {
                       role="tab"
                       aria-selected={authTab === "wallet"}
                       onClick={() => setAuthTab("wallet")}
-                      className={`flex items-center justify-center gap-1.5 rounded-lg min-h-[42px] px-2 text-xs sm:text-sm font-semibold whitespace-nowrap transition-all ${
+                      className={`min-w-0 flex items-center justify-center gap-1.5 rounded-lg min-h-[42px] px-2 text-xs sm:text-sm font-semibold whitespace-nowrap transition-all ${
                         authTab === "wallet"
                           ? "bg-[#7c5cff] text-white shadow-md shadow-[#7c5cff]/30"
                           : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
@@ -1152,7 +1157,7 @@ export default function Home() {
                       role="tab"
                       aria-selected={authTab === "guest"}
                       onClick={() => setAuthTab("guest")}
-                      className={`flex items-center justify-center gap-1.5 rounded-lg min-h-[42px] px-2 text-xs sm:text-sm font-semibold whitespace-nowrap transition-all ${
+                      className={`min-w-0 flex items-center justify-center gap-1.5 rounded-lg min-h-[42px] px-2 text-xs sm:text-sm font-semibold whitespace-nowrap transition-all ${
                         authTab === "guest"
                           ? "bg-[#7c5cff] text-white shadow-md shadow-[#7c5cff]/30"
                           : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
@@ -1274,7 +1279,7 @@ export default function Home() {
                     <div className="space-y-4">
                       <div className="flex items-center justify-between text-xs">
                         <span className="font-semibold text-[var(--text-primary)]">Solana Sign-In</span>
-                        <SolanaNetworkBadge compact />
+                        <span className="text-[11px] font-medium text-[var(--text-muted)]">Gasless SIWS</span>
                       </div>
 
                       <div
@@ -1369,7 +1374,7 @@ export default function Home() {
                       </form>
 
                       {guestError && (
-                        <div className="rounded-xl border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-500 dark:text-rose-300 flex items-center justify-between gap-2">
+                        <div className="rounded-xl border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-600 dark:text-rose-300 flex items-center justify-between gap-2">
                           <span>{guestError}</span>
                           {guestError.toLowerCase().includes("important") && (
                             <button
@@ -1401,27 +1406,15 @@ export default function Home() {
       {/* Clean Single-Line Footer */}
       <footer className="relative z-10 border-t border-[var(--border-line)] bg-[var(--surface-1)] backdrop-blur-2xl py-5">
         <div className="max-w-6xl mx-auto px-4 sm:px-6 flex flex-wrap items-center justify-between gap-3 text-xs text-[var(--text-muted)]">
-          <span className="font-semibold text-[var(--text-primary)]">dSpaces</span>
+          <div className="flex items-center gap-2">
+            <span className="font-semibold text-[var(--text-primary)]">dSpaces</span>
+            <span aria-hidden="true">·</span>
+            <span>Decentralized WebRTC Rooms</span>
+          </div>
           <div className="flex items-center gap-4">
             <Link href="/docs" className="font-semibold text-[var(--accent-cyan-text)] hover:underline">
               Documentation
             </Link>
-            <a
-              href="/api/health"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="hover:text-[var(--text-primary)] transition-colors"
-            >
-              Status
-            </a>
-            <a
-              href="https://github.com/jubayir-hub-69/dspaces"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="hover:text-[var(--text-primary)] transition-colors"
-            >
-              GitHub
-            </a>
           </div>
         </div>
       </footer>

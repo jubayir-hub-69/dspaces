@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
-import { findAccountRecord, upsertAccountRecord } from "../../../lib/identity-store";
-import { clearSessionCookie, getServerSession } from "../../../lib/session";
+import { findAccountByUid } from "../../../lib/identity-store";
+import { clearSessionCookie, getServerSession, setSessionCookie } from "../../../lib/session";
 
 export const dynamic = "force-dynamic";
 
@@ -10,36 +10,39 @@ export async function GET() {
     return NextResponse.json({ authenticated: false, session: null, account: null });
   }
 
-  let account = await findAccountRecord({
-    uid: session.uid,
-    email: session.email,
-    wallet: session.wallet,
-  });
-
+  const account = await findAccountByUid(session.uid);
   if (!account) {
-    account = await upsertAccountRecord({
-      uid: session.uid,
-      email: session.email,
-      wallet: session.wallet,
-      primary_auth: session.primaryAuth,
-      name: session.email
-        ? session.email.split("@")[0]
-        : session.wallet
-          ? session.wallet.slice(0, 6)
-          : "Member",
-    });
+    const res = NextResponse.json({ authenticated: false, session: null, account: null });
+    clearSessionCookie(res);
+    return res;
   }
 
-  return NextResponse.json({
+  const res = NextResponse.json({
     authenticated: true,
     session: {
-      uid: session.uid,
+      uid: account.uid,
       email: account.email,
       wallet: account.wallet,
       primaryAuth: account.primary_auth,
     },
     account,
   });
+
+  // Refresh the signed cookie whenever the canonical server record has newer linked bindings.
+  if (
+    session.email !== account.email ||
+    session.wallet !== account.wallet ||
+    session.primaryAuth !== account.primary_auth
+  ) {
+    setSessionCookie(res, {
+      uid: account.uid,
+      email: account.email,
+      wallet: account.wallet,
+      primaryAuth: account.primary_auth,
+    });
+  }
+
+  return res;
 }
 
 export async function DELETE() {

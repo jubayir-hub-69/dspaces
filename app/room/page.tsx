@@ -11,7 +11,6 @@ import {
 } from "@dtelecom/components-react";
 import "@dtelecom/components-styles";
 import "./room-layout.css";
-import { AboutDspacesModal } from "../../components/AboutDspacesModal";
 import { BilingualSummary } from "../../components/BilingualSummary";
 import { ImportantMeetingControls } from "../../components/ImportantMeetingControls";
 import { ImportantMeetingStage } from "../../components/ImportantMeetingStage";
@@ -90,7 +89,15 @@ const MeetingTracker = memo(function MeetingTracker({
   return null;
 });
 
-const SCREEN_SHARE_UNSUPPORTED_MSG = "Screen sharing is not supported on this mobile browser";
+const SCREEN_SHARE_UNSUPPORTED_MOBILE_MSG =
+  "Screen sharing is not supported on this mobile browser";
+const SCREEN_SHARE_UNSUPPORTED_DESKTOP_MSG =
+  "Screen sharing is not supported on this browser";
+
+const isMobileUserAgent = () => {
+  if (typeof navigator === "undefined") return false;
+  return /Mobi|Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
+};
 
 const isScreenShareSupported = () => {
   if (typeof navigator === "undefined") return false;
@@ -103,18 +110,26 @@ const ScreenShareGuard = memo(function ScreenShareGuard({
 }: {
   showDynamicToast: (msg: string) => void;
 }) {
+  const room = useRoomContext();
   const toastRef = useRef(showDynamicToast);
   toastRef.current = showDynamicToast;
   const permissions = useLocalParticipantPermissions();
-  const canPublish = permissions?.canPublish !== false;
+  const canPublish = permissions?.canPublish === true;
 
   useEffect(() => {
     let lastToastAt = 0;
-    const notifyUnsupported = () => {
+    const notify = (msg: string) => {
       const now = Date.now();
       if (now - lastToastAt < 800) return;
       lastToastAt = now;
-      toastRef.current(SCREEN_SHARE_UNSUPPORTED_MSG);
+      toastRef.current(msg);
+    };
+    const notifyUnsupported = () => {
+      notify(
+        isMobileUserAgent()
+          ? SCREEN_SHARE_UNSUPPORTED_MOBILE_MSG
+          : SCREEN_SHARE_UNSUPPORTED_DESKTOP_MSG
+      );
     };
 
     const interceptShareClick = (event: Event) => {
@@ -138,32 +153,79 @@ const ScreenShareGuard = memo(function ScreenShareGuard({
       originalGetDisplayMedia &&
       !(mediaDevices as MediaDevices & { __dspacesShareWrapped?: boolean }).__dspacesShareWrapped
     ) {
-      const wrappedGetDisplayMedia = ((constraints?: DisplayMediaStreamOptions) => {
-        return originalGetDisplayMedia.call(mediaDevices, constraints).catch((err: unknown) => {
+      const wrappedGetDisplayMedia = (async (constraints?: DisplayMediaStreamOptions) => {
+        try {
+          return await originalGetDisplayMedia.call(mediaDevices, constraints);
+        } catch (err: unknown) {
           const name = (err as { name?: string })?.name || "";
-          if (name === "NotSupportedError") {
+          const message = (err as { message?: string })?.message || "";
+          // Some browsers (Safari/Firefox/mobile) reject audio:true on screen capture — retry video-only
+          if (
+            constraints &&
+            constraints.audio &&
+            (name === "NotSupportedError" || name === "OverconstrainedError" || name === "TypeError")
+          ) {
+            try {
+              return await originalGetDisplayMedia.call(mediaDevices, {
+                video: constraints.video ?? true,
+                audio: false,
+              });
+            } catch (retryErr: unknown) {
+              const retryName = (retryErr as { name?: string })?.name || "";
+              if (retryName === "NotSupportedError" || retryName === "TypeError") {
+                notifyUnsupported();
+              } else if (retryName === "NotAllowedError" || retryName === "PermissionDeniedError") {
+                notify("Screen sharing permission was denied or cancelled.");
+              }
+              throw retryErr;
+            }
+          }
+          if (name === "NotSupportedError" || name === "TypeError") {
             notifyUnsupported();
+          } else if (
+            name === "NotAllowedError" ||
+            name === "PermissionDeniedError" ||
+            /denied|cancel/i.test(message)
+          ) {
+            notify("Screen sharing permission was denied or cancelled.");
           }
           throw err;
-        });
+        }
       }) as typeof mediaDevices.getDisplayMedia;
-      (mediaDevices as MediaDevices & { __dspacesShareWrapped?: boolean }).__dspacesShareWrapped = true;
+      (mediaDevices as MediaDevices & { __dspacesShareWrapped?: boolean }).__dspacesShareWrapped =
+        true;
       mediaDevices.getDisplayMedia = wrappedGetDisplayMedia;
     }
+
+    const updateFallbackButtonState = (btn: HTMLButtonElement) => {
+      const active = room?.localParticipant?.isScreenShareEnabled === true;
+      btn.setAttribute("aria-pressed", active ? "true" : "false");
+      btn.setAttribute("data-lk-enabled", active ? "true" : "false");
+      btn.setAttribute("aria-label", active ? "Stop screen share" : "Share Screen");
+      const label = btn.querySelector(".dspaces-screenshare-label");
+      if (label) {
+        label.textContent = active ? "Stop screen share" : "Share Screen";
+      }
+    };
 
     const syncFallbackButton = () => {
       const bar = document.querySelector(".lk-control-bar");
       if (!bar) return;
 
       const nativeBtn = bar.querySelector("[data-lk-source='screen_share']");
-      const existingFallback = bar.querySelector("[data-dspaces-screenshare-fallback]");
+      const existingFallback = bar.querySelector(
+        "[data-dspaces-screenshare-fallback]"
+      ) as HTMLButtonElement | null;
 
-      if (isScreenShareSupported() || nativeBtn) {
+      if (!canPublish || nativeBtn) {
         existingFallback?.remove();
         return;
       }
 
-      if (existingFallback) return;
+      if (existingFallback) {
+        updateFallbackButtonState(existingFallback);
+        return;
+      }
 
       const btn = document.createElement("button");
       btn.type = "button";
@@ -206,10 +268,32 @@ const ScreenShareGuard = memo(function ScreenShareGuard({
 
       btn.appendChild(svg);
       btn.appendChild(span);
-      btn.addEventListener("click", (event) => {
+      updateFallbackButtonState(btn);
+
+      btn.addEventListener("click", async (event) => {
         event.preventDefault();
         event.stopPropagation();
-        notifyUnsupported();
+        if (!isScreenShareSupported()) {
+          notifyUnsupported();
+          return;
+        }
+        if (!room?.localParticipant) return;
+        const next = !room.localParticipant.isScreenShareEnabled;
+        btn.disabled = true;
+        try {
+          await room.localParticipant.setScreenShareEnabled(next, { audio: false });
+          updateFallbackButtonState(btn);
+        } catch (err: unknown) {
+          const name = (err as { name?: string })?.name || "";
+          if (name === "NotSupportedError" || name === "DeviceUnsupportedError" || name === "TypeError") {
+            notifyUnsupported();
+          } else {
+            notify("Screen sharing permission was denied or cancelled.");
+          }
+        } finally {
+          btn.disabled = false;
+          updateFallbackButtonState(btn);
+        }
       });
 
       const insertBefore =
@@ -218,20 +302,29 @@ const ScreenShareGuard = memo(function ScreenShareGuard({
       else bar.appendChild(btn);
     };
 
+    const syncActiveState = () => {
+      const btn = document.querySelector(
+        "[data-dspaces-screenshare-fallback]"
+      ) as HTMLButtonElement | null;
+      if (btn) updateFallbackButtonState(btn);
+    };
+
     let observer: MutationObserver | null = null;
     let debounceId: ReturnType<typeof setTimeout> | null = null;
 
-    if (!isScreenShareSupported() && canPublish) {
+    if (canPublish) {
       syncFallbackButton();
       observer = new MutationObserver(() => {
         if (debounceId != null) return;
         debounceId = setTimeout(() => {
           debounceId = null;
           syncFallbackButton();
-        }, 300);
+        }, 250);
       });
       observer.observe(document.body, { childList: true, subtree: true });
-    } else if (!canPublish) {
+      room?.on("localTrackPublished", syncActiveState);
+      room?.on("localTrackUnpublished", syncActiveState);
+    } else {
       document.querySelector("[data-dspaces-screenshare-fallback]")?.remove();
     }
 
@@ -239,6 +332,8 @@ const ScreenShareGuard = memo(function ScreenShareGuard({
       document.removeEventListener("click", interceptShareClick, true);
       observer?.disconnect();
       if (debounceId != null) clearTimeout(debounceId);
+      room?.off("localTrackPublished", syncActiveState);
+      room?.off("localTrackUnpublished", syncActiveState);
       document.querySelector("[data-dspaces-screenshare-fallback]")?.remove();
       if (mediaDevices && originalGetDisplayMedia) {
         mediaDevices.getDisplayMedia = originalGetDisplayMedia;
@@ -246,7 +341,7 @@ const ScreenShareGuard = memo(function ScreenShareGuard({
           .__dspacesShareWrapped;
       }
     };
-  }, [canPublish]);
+  }, [canPublish, room]);
 
   return null;
 });
@@ -293,6 +388,7 @@ type RoomCallStageProps = {
   isImportant?: boolean;
   isHost?: boolean;
   isAdmin?: boolean;
+  canPublishOnJoin?: boolean;
   roomId?: string;
   avatars?: Record<string, string>;
   onTranscript?: (segment: TranscriptSegment, fullText: string) => void;
@@ -303,6 +399,8 @@ type RoomCallStageProps = {
     kick: (identity: string) => Promise<void>;
   } | null>;
   onRoomHelpersRef: React.MutableRefObject<RoomHelpersHandle | null>;
+  onChatOpenChange: (open: boolean) => void;
+  chatControlRef: React.MutableRefObject<{ openChat: () => void; closeChat: () => void } | null>;
 };
 
 const RoomCallStage = memo(function RoomCallStage({
@@ -321,6 +419,7 @@ const RoomCallStage = memo(function RoomCallStage({
   isImportant = false,
   isHost = false,
   isAdmin = false,
+  canPublishOnJoin,
   roomId = "",
   avatars = {},
   onTranscript,
@@ -328,8 +427,10 @@ const RoomCallStage = memo(function RoomCallStage({
   onSendReactionRef,
   onModerationRef,
   onRoomHelpersRef,
+  onChatOpenChange,
+  chatControlRef,
 }: RoomCallStageProps) {
-  const publishOnJoin = !isImportant || isHost;
+  const publishOnJoin = canPublishOnJoin ?? (!isImportant || isHost);
   const audioOption = publishOnJoin
     ? micEnabled
       ? audioDeviceId
@@ -353,6 +454,20 @@ const RoomCallStage = memo(function RoomCallStage({
     return opts;
   }, [fallbackUrls]);
 
+  const handleMediaDeviceFailure = useCallback(
+    (failure?: unknown) => {
+      const code = String(failure || "");
+      if (/PermissionDenied/i.test(code)) {
+        showDynamicToast("Camera or microphone permission was denied in your browser.");
+      } else if (/NotFound/i.test(code)) {
+        showDynamicToast("No camera or microphone device was detected.");
+      } else if (/DeviceInUse/i.test(code)) {
+        showDynamicToast("Camera or microphone is already in use by another app.");
+      }
+    },
+    [showDynamicToast]
+  );
+
   return (
     <div className="flex-1 w-full h-full min-h-0 relative z-10 bg-transparent overflow-hidden flex flex-col">
       <LiveKitRoom
@@ -366,6 +481,7 @@ const RoomCallStage = memo(function RoomCallStage({
         style={LIVEKIT_ROOM_STYLE}
         onConnected={onConnected}
         onDisconnected={onDisconnected}
+        onMediaDeviceFailure={handleMediaDeviceFailure}
       >
         <MeetingTracker setMaxParticipants={setMaxParticipants} />
         <RoomLiveBridge
@@ -387,6 +503,8 @@ const RoomCallStage = memo(function RoomCallStage({
             serverUrl={serverUrl}
             token={roomAuthToken}
             showDynamicToast={showDynamicToast}
+            onChatOpenChange={onChatOpenChange}
+            chatControlRef={chatControlRef}
           />
         ) : (
           <HostModeration
@@ -395,6 +513,8 @@ const RoomCallStage = memo(function RoomCallStage({
             serverUrl={serverUrl}
             isAdmin={isAdmin}
             showDynamicToast={showDynamicToast}
+            onChatOpenChange={onChatOpenChange}
+            chatControlRef={chatControlRef}
           />
         )}
         <RoomAudioRenderer />
@@ -470,6 +590,8 @@ function RoomContent() {
   const [avatarMap, setAvatarMap] = useState<Record<string, string>>({});
   const isImportant = urlImportant || detectedImportant;
   const isHost = isHostRole(joinRole) || isAdmin;
+  const isCoHostOrHost = isHost || joinRole === "cohost";
+  const canPublishOnJoin = !isImportant || isCoHostOrHost || joinRole === "speaker";
 
   // Pre-join lobby state
   const [joinedCall, setJoinedCall] = useState(false);
@@ -484,11 +606,38 @@ function RoomContent() {
   const [elapsedSecs, setElapsedSecs] = useState(0);
   const [livePeople, setLivePeople] = useState<LivePersonSummary[]>([]);
   const [reactionsOpen, setReactionsOpen] = useState(false);
+  const reactionsRef = useRef<HTMLDivElement | null>(null);
   const [copiedLink, setCopiedLink] = useState(false);
 
-  // Unified Side Drawer: null | "ai" | "people"
+  // Unified Side Drawer: null | "ai" | "people" (strictly mutually exclusive with LiveKit .lk-chat)
   const [sideTab, setSideTab] = useState<null | "ai" | "people">(null);
   const [aiSubTab, setAiSubTab] = useState<"transcript" | "summary" | "ask">("transcript");
+  const chatControlRef = useRef<{ openChat: () => void; closeChat: () => void } | null>(null);
+
+  const handleChatOpenChange = useCallback((open: boolean) => {
+    if (open) {
+      setSideTab(null);
+    }
+  }, []);
+
+  const selectSideTab = useCallback(
+    (next: null | "ai" | "people" | ((cur: null | "ai" | "people") => null | "ai" | "people")) => {
+      setSideTab((cur) => {
+        const resolved = typeof next === "function" ? next(cur) : next;
+        if (resolved !== null) {
+          chatControlRef.current?.closeChat();
+        }
+        return resolved;
+      });
+    },
+    []
+  );
+
+  useEffect(() => {
+    if (sideTab !== null) {
+      chatControlRef.current?.closeChat();
+    }
+  }, [sideTab]);
 
   const sendReactionRef = useRef<((emoji: string) => void) | null>(null);
   const moderationRef = useRef<{
@@ -510,7 +659,6 @@ function RoomContent() {
   const fullTranscriptRef = useRef("");
   const sttClientRef = useRef<BrowserDtelecomSttClient | null>(null);
 
-  const [aboutOpen, setAboutOpen] = useState(false);
   const [aiLanguage, setAiLanguage] = useState("Auto");
   const aiLanguageRef = useRef(aiLanguage);
   aiLanguageRef.current = aiLanguage;
@@ -702,13 +850,42 @@ function RoomContent() {
     };
   }, []);
 
+  // Close emoji reaction picker on outside click or Escape
+  useEffect(() => {
+    if (!reactionsOpen) return;
+    const onOutside = (e: MouseEvent) => {
+      if (reactionsRef.current && !reactionsRef.current.contains(e.target as Node)) {
+        setReactionsOpen(false);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setReactionsOpen(false);
+    };
+    document.addEventListener("mousedown", onOutside);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onOutside);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [reactionsOpen]);
+
   const copyInviteLink = useCallback(() => {
     const modeQuery = isImportant ? "&mode=important" : "";
     const inviteLink = `${window.location.origin}/room?id=${roomId}${modeQuery}`;
-    navigator.clipboard.writeText(inviteLink);
-    setCopiedLink(true);
-    setTimeout(() => setCopiedLink(false), 1800);
-    showDynamicToast("Invite link copied to clipboard!");
+    if (navigator.clipboard?.writeText) {
+      navigator.clipboard
+        .writeText(inviteLink)
+        .then(() => {
+          setCopiedLink(true);
+          setTimeout(() => setCopiedLink(false), 1800);
+          showDynamicToast("Invite link copied to clipboard!");
+        })
+        .catch(() => {
+          showDynamicToast("Could not access clipboard. Copy the room URL from the address bar.");
+        });
+    } else {
+      showDynamicToast("Copy the room URL from your browser address bar.");
+    }
   }, [roomId, showDynamicToast, isImportant]);
 
   const handleDownloadReport = () => {
@@ -733,8 +910,12 @@ function RoomContent() {
   const handleCopySummary = () => {
     const text = visibleSummaryRef.current || summary;
     if (!text) return;
-    navigator.clipboard.writeText(text);
-    showDynamicToast("Summary copied to clipboard!");
+    if (navigator.clipboard?.writeText) {
+      navigator.clipboard
+        .writeText(text)
+        .then(() => showDynamicToast("Summary copied to clipboard!"))
+        .catch(() => showDynamicToast("Could not access clipboard."));
+    }
   };
 
   const handleClearTranscript = () => {
@@ -1148,7 +1329,7 @@ function RoomContent() {
   if (requiresAuth) {
     const signInUrl = `/?id=${encodeURIComponent(roomId)}&mode=important`;
     return (
-      <div className="min-h-screen bg-[#07080F] text-slate-100 flex items-center justify-center p-4 sm:p-6 relative overflow-hidden">
+      <div className="room-dark-surface min-h-screen bg-[#07080F] text-slate-100 flex items-center justify-center p-4 sm:p-6 relative overflow-hidden">
         <div className="bg-aurora bg-aurora-static bg-aurora-subtle" />
         <div className="relative z-10 max-w-md w-full rounded-3xl border border-amber-500/30 bg-[#0E1019]/95 backdrop-blur-2xl p-7 sm:p-8 text-center space-y-5 shadow-2xl animate-enter">
           <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl border border-amber-400/35 bg-amber-500/15 text-amber-300 shadow-[0_0_24px_rgba(245,158,11,0.2)]">
@@ -1190,7 +1371,7 @@ function RoomContent() {
 
   if (errorMsg) {
     return (
-      <div className="min-h-screen bg-[#07080F] text-slate-100 flex items-center justify-center p-6">
+      <div className="room-dark-surface min-h-screen bg-[#07080F] text-slate-100 flex items-center justify-center p-6">
         <div className="max-w-md w-full rounded-2xl border border-rose-500/30 bg-[#0E1019] p-8 text-center space-y-4 shadow-2xl">
           <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-rose-500/15 text-rose-400">
             <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
@@ -1265,7 +1446,7 @@ function RoomContent() {
   // =========================================================================
   if (showPostScreen) {
     return (
-      <div className="min-h-screen bg-[#07080F] text-slate-100 flex items-center justify-center p-4 relative overflow-hidden">
+      <div className="room-dark-surface min-h-screen bg-[#07080F] text-slate-100 flex items-center justify-center p-4 relative overflow-hidden">
         <div className="bg-aurora bg-aurora-static bg-aurora-subtle" />
         <div className="relative z-10 max-w-lg w-full rounded-3xl border border-white/10 bg-[#0E1019]/95 backdrop-blur-2xl p-7 sm:p-9 shadow-2xl space-y-6 animate-enter">
           <div className="flex flex-col items-center text-center">
@@ -1340,6 +1521,7 @@ function RoomContent() {
               onClick={() => {
                 setShowPostScreen(false);
                 setJoinedCall(false);
+                void requestRoomToken(activeUserName);
               }}
               className="btn-secondary flex-1 py-3 text-sm"
             >
@@ -1422,12 +1604,12 @@ function RoomContent() {
             {roomRegion && <span className="hidden lg:inline text-slate-500">· {roomRegion}</span>}
           </span>
 
-          {/* Participant Counter */}
+          {/* Participant Counter (visible on mobile & desktop) */}
           <button
             type="button"
-            onClick={() => setSideTab((cur) => (cur === "people" ? null : "people"))}
+            onClick={() => selectSideTab((cur) => (cur === "people" ? null : "people"))}
             aria-label="Toggle participants list"
-            className={`hidden sm:inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-semibold transition-colors ${
+            className={`inline-flex items-center gap-1 rounded-lg border px-2 sm:px-2.5 py-1 text-xs font-semibold shrink-0 transition-colors ${
               sideTab === "people"
                 ? "border-[#7c5cff] bg-[#7c5cff]/20 text-white"
                 : "border-white/10 bg-[#151826] text-slate-300 hover:border-white/25"
@@ -1441,7 +1623,7 @@ function RoomContent() {
             <button
               type="button"
               onClick={() => {
-                setSideTab("ai");
+                selectSideTab("ai");
                 setAiSubTab("transcript");
               }}
               className="inline-flex items-center gap-1.5 rounded-full border border-cyan-400/40 bg-cyan-500/15 px-2.5 py-1 text-xs font-semibold text-cyan-300"
@@ -1458,7 +1640,7 @@ function RoomContent() {
         {/* Right Topbar Controls */}
         <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
           {/* Emoji Reaction Picker */}
-          <div className="relative">
+          <div ref={reactionsRef} className="relative">
             <button
               type="button"
               onClick={() => setReactionsOpen((v) => !v)}
@@ -1510,7 +1692,7 @@ function RoomContent() {
           {/* AI Co-pilot Panel Trigger */}
           <button
             type="button"
-            onClick={() => setSideTab((cur) => (cur === "ai" ? null : "ai"))}
+            onClick={() => selectSideTab((cur) => (cur === "ai" ? null : "ai"))}
             className={`inline-flex items-center gap-1.5 h-9 px-3 sm:px-3.5 rounded-xl border text-xs font-bold whitespace-nowrap shrink-0 transition-all ${
               sideTab === "ai"
                 ? "border-cyan-400 bg-cyan-400 text-slate-950 shadow-lg shadow-cyan-500/20"
@@ -1541,6 +1723,7 @@ function RoomContent() {
           isImportant={isImportant}
           isHost={isHost}
           isAdmin={isAdmin}
+          canPublishOnJoin={canPublishOnJoin}
           roomId={roomId}
           avatars={avatarMap}
           onTranscript={handleTranscriptSegment}
@@ -1548,13 +1731,15 @@ function RoomContent() {
           onSendReactionRef={sendReactionRef}
           onModerationRef={moderationRef}
           onRoomHelpersRef={roomHelpersRef}
+          onChatOpenChange={handleChatOpenChange}
+          chatControlRef={chatControlRef}
         />
 
         {/* Unified Studio Side Panel */}
         {sideTab && (
           <aside
             aria-label="Room side panel"
-            className="max-lg:fixed max-lg:right-0 max-lg:bottom-0 max-lg:top-14 max-lg:shadow-2xl z-50 w-full max-w-[390px] lg:w-[360px] xl:w-[390px] shrink-0 border-l border-white/[0.08] bg-[#0E1019]/98 backdrop-blur-2xl flex flex-col overflow-hidden animate-enter"
+            className="max-lg:fixed max-lg:right-0 max-lg:bottom-0 max-lg:top-14 max-lg:shadow-2xl z-50 w-full max-w-[390px] lg:w-[350px] xl:w-[370px] shrink-0 border-l border-white/[0.08] bg-[#0E1019]/98 backdrop-blur-2xl flex flex-col overflow-hidden animate-enter"
           >
             {/* Top-Level Drawer Tabs */}
             <div className="flex items-center justify-between gap-2 px-3 py-2.5 border-b border-white/[0.08] bg-[#151826]/70">
@@ -1563,8 +1748,8 @@ function RoomContent() {
                   type="button"
                   role="tab"
                   aria-selected={sideTab === "ai"}
-                  onClick={() => setSideTab("ai")}
-                  className={`rounded-lg px-3 py-1.5 text-xs font-bold transition-colors ${
+                  onClick={() => selectSideTab("ai")}
+                  className={`rounded-lg px-2.5 sm:px-3 py-1.5 text-xs font-bold whitespace-nowrap transition-colors ${
                     sideTab === "ai"
                       ? "bg-cyan-400 text-slate-950"
                       : "text-slate-400 hover:text-white"
@@ -1576,8 +1761,8 @@ function RoomContent() {
                   type="button"
                   role="tab"
                   aria-selected={sideTab === "people"}
-                  onClick={() => setSideTab("people")}
-                  className={`rounded-lg px-3 py-1.5 text-xs font-bold transition-colors ${
+                  onClick={() => selectSideTab("people")}
+                  className={`rounded-lg px-2.5 sm:px-3 py-1.5 text-xs font-bold whitespace-nowrap transition-colors ${
                     sideTab === "people"
                       ? "bg-[#7c5cff] text-white"
                       : "text-slate-400 hover:text-white"
@@ -1588,11 +1773,10 @@ function RoomContent() {
                 <button
                   type="button"
                   onClick={() => {
-                    const chatBtn = document.querySelector(".lk-chat-toggle") as HTMLButtonElement | null;
-                    chatBtn?.click();
-                    setSideTab(null);
+                    selectSideTab(null);
+                    chatControlRef.current?.openChat();
                   }}
-                  className="rounded-lg px-3 py-1.5 text-xs font-bold text-slate-400 hover:text-white transition-colors"
+                  className="rounded-lg px-2.5 sm:px-3 py-1.5 text-xs font-bold whitespace-nowrap text-slate-400 hover:text-white transition-colors"
                 >
                   💬 Chat
                 </button>
@@ -1615,22 +1799,13 @@ function RoomContent() {
               <div className="flex-1 overflow-y-auto p-4 space-y-3 custom-scrollbar">
                 <div className="flex items-center justify-between text-xs text-slate-400">
                   <span>In this room ({participantCount})</span>
-                  <div className="flex items-center gap-3">
-                    <Link
-                      href="/docs"
-                      target="_blank"
-                      className="text-cyan-400 hover:underline font-medium"
-                    >
-                      Docs
-                    </Link>
-                    <button
-                      type="button"
-                      onClick={() => setAboutOpen(true)}
-                      className="text-slate-300 hover:text-white font-medium"
-                    >
-                      Guide
-                    </button>
-                  </div>
+                  <Link
+                    href="/docs"
+                    target="_blank"
+                    className="text-cyan-400 hover:underline font-medium"
+                  >
+                    Docs
+                  </Link>
                 </div>
 
                 <ul className="space-y-2" role="list">
@@ -1646,20 +1821,21 @@ function RoomContent() {
                             {p.isLocal ? " (You)" : ""}
                           </span>
                           {p.isSpeaking && (
-                            <span className="h-2 w-2 rounded-full bg-emerald-400 shadow-[0_0_8px_#34d399]" title="Speaking" />
+                            <span className="h-2 w-2 rounded-full bg-emerald-400 shadow-[0_0_8px_#34d399] shrink-0" title="Speaking" />
                           )}
                         </div>
                         <span className="text-xs text-slate-400">{p.roleLabel}</span>
                       </div>
 
                       <div className="flex items-center gap-1.5 shrink-0 text-xs">
+                        {p.screenEnabled && <span title="Sharing screen">🖥️</span>}
                         <span title={p.micEnabled ? "Mic active" : "Mic muted"}>
                           {p.micEnabled ? "🎤" : "🔇"}
                         </span>
                         <span title={p.camEnabled ? "Camera on" : "Camera off"}>
                           {p.camEnabled ? "📷" : ""}
                         </span>
-                        {isHost && !p.isLocal && (
+                        {isCoHostOrHost && !p.isLocal && !p.isHost && (
                           <>
                             {p.micEnabled && (
                               <button
@@ -2005,14 +2181,11 @@ function RoomContent() {
         )}
       </div>
 
-      <AboutDspacesModal open={aboutOpen} onClose={() => setAboutOpen(false)} />
-
       <style
         dangerouslySetInnerHTML={{
           __html: `
             .lk-participant-placeholder { background: transparent !important; }
             .lk-participant-placeholder svg { display: none !important; }
-            .lk-control-bar { flex-wrap: wrap !important; justify-content: center !important; max-width: 100% !important; padding-inline: 0.5rem !important; gap: 0.35rem !important; }
           `,
         }}
       />
